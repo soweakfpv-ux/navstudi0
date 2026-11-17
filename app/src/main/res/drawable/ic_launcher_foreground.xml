@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- tarcza kompasu -->
+    <path android:fillColor="#00000000" android:strokeColor="#E7EDF3" android:strokeWidth="3"
+        android:pathData="M54,26a28,28 0 1,0 0.01,0z" />
+    <!-- igła: północ -->
+    <path android:fillColor="#FFB020" android:pathData="M54,30 L61,54 L47,54 Z" />
+    <!-- igła: południe -->
+    <path android:fillColor="#E7EDF3" android:pathData="M54,78 L61,54 L47,54 Z" />
+    <path android:fillColor="#0C1015" android:pathData="M54,50a4,4 0 1,0 0.01,0z" />
+</vector>

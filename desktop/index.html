@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NavStudi0</title>
+<link rel="stylesheet" href="/lib/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand"><span class="brand-dot"></span><span>Nav<b>Studi0</b></span></div>
+
+  <div class="seg" id="baseSeg">
+    <button data-base="orto" class="on">Orto<kbd>1</kbd></button>
+    <button data-base="sat">Satelita<kbd>2</kbd></button>
+    <button data-base="topo" title="Mapa topograficzna GUGiK (BDOT10k)">Mapa<kbd>3</kbd></button>
+  </div>
+  <button id="btn3d" class="tbtn">3D<kbd>T</kbd></button>
+  <button id="btnCompass" class="tbtn">Kompas<kbd>K</kbd></button>
+  <button id="btnGrid" class="tbtn">MGRS<kbd>G</kbd></button>
+
+  <div class="seg" id="videoSeg">
+    <button data-vmode="hidden">Wideo wył.</button>
+    <button data-vmode="float">Okno<kbd>W</kbd></button>
+    <button data-vmode="split">Pół/pół<kbd>S</kbd></button>
+  </div>
+
+  <form id="gotoForm" autocomplete="off">
+    <input id="gotoInput" type="text" placeholder="Idź do: 52.2297 21.0122 · MGRS · UTM · PUWG" spellcheck="false">
+  </form>
+
+  <div class="spacer"><span id="missionName"></span></div>
+
+  <label class="fmt">
+    <span>Format</span>
+    <select id="fmtSelect"></select>
+  </label>
+  <button class="tbtn" data-panel="mission">Misja</button>
+  <button class="tbtn" data-panel="pilot" id="btnPilot">Pilot</button>
+  <button class="tbtn" data-panel="offline">Offline</button>
+  <button class="tbtn" data-panel="data">Dane</button>
+  <button class="tbtn icon-only" id="btnTheme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+  <button class="tbtn icon-only" data-panel="settings">
+    <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+  </button>
+</header>
+
+<div id="main">
+  <nav id="toolbar" aria-label="Narzędzia"></nav>
+
+  <div id="workspace">
+    <section id="videoPane"><div class="videoHost" id="paneHost"></div></section>
+    <div id="divider" title="Przeciągnij, aby zmienić podział · dwuklik = 50/50"></div>
+    <section id="mapPane">
+      <div id="map"></div>
+      <div id="iconBar" aria-label="Szybki pasek ikon"></div>
+      <div id="cursorTip" hidden></div>
+
+      <div id="videoFloat" hidden>
+        <div class="vf-head">
+          <span>Podgląd z drona</span>
+          <span class="vf-actions">
+            <button data-act="split" title="Pół na pół (S)">◧</button>
+            <button data-act="close" title="Ukryj">✕</button>
+          </span>
+        </div>
+        <div class="videoHost" id="floatHost"></div>
+        <div class="vf-resize" title="Zmień rozmiar"></div>
+      </div>
+    </section>
+  </div>
+
+  <aside id="side" class="side" hidden>
+    <div class="side-head">
+      <h2 id="sideTitle"></h2>
+      <button id="sideClose" title="Zamknij (Esc)">✕</button>
+    </div>
+    <div id="sideBody"></div>
+  </aside>
+</div>
+
+<footer id="statusbar">
+  <span id="stCursor">—</span>
+  <span id="stZoom"></span>
+  <span id="stTool"></span>
+  <span id="gridInfo" class="muted"></span>
+  <span class="spacer"></span>
+  <span id="stJob"></span>
+  <span id="drawHint" class="hint"></span>
+  <span id="stDefault" class="muted">PPM na mapie = współrzędne · Ctrl+Z = cofnij</span>
+</footer>
+
+<!-- scena wideo (przenoszona między oknem a panelem) -->
+<div id="videoStage" class="video-stage">
+  <video id="video" autoplay muted playsinline></video>
+  <div class="vs-msg" id="videoMsg">Brak sygnału. Podłącz kartę przechwytującą i wybierz źródło.</div>
+  <div class="vs-controls">
+    <select id="videoDevice" title="Źródło obrazu"></select>
+    <button data-v="zoomout" title="Pomniejsz">−</button>
+    <span id="videoZoom">1.0×</span>
+    <button data-v="zoomin" title="Powiększ">+</button>
+    <button data-v="fit" title="Dopasuj / wypełnij">⤢</button>
+    <button data-v="reset" title="Reset kadru">⟲</button>
+    <button data-v="full" title="Pełny ekran">⛶</button>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+<input type="file" id="fileGeojson" accept=".geojson,.json,application/geo+json,application/json" hidden>
+<input type="file" id="fileSvg" accept=".svg,image/svg+xml" multiple hidden>
+<input type="file" id="fileMission" accept=".navmis,.json,application/json" hidden>
+
+<div id="bootError" hidden>
+  <h1>Nie udało się wczytać biblioteki map</h1>
+  <p>Uruchom aplikację przez <b>server.py</b> (albo <b>start.bat</b>) i otwórz
+  <code>http://localhost:8765</code>. Przy pierwszym uruchomieniu potrzebny jest internet,
+  żeby pobrać biblioteki – potem działają offline.</p>
+</div>
+
+<script src="/lib/maplibre-gl.js"></script>
+<script src="/lib/qrcode.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

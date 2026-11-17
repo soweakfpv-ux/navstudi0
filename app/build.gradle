@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'pl.navstudi0'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'pl.navstudi0'
+        minSdk 26
+        targetSdk 34
+        versionCode 7
+        versionName '0.7'
+    }
+
+    // Stały klucz podpisu – dzięki niemu kolejne wersje instalują się jako aktualizacja (bez utraty danych).
+    signingConfigs {
+        shared {
+            storeFile file('navstudi0.keystore')
+            storePassword 'navstudi0'
+            keyAlias 'navstudi0'
+            keyPassword 'navstudi0'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

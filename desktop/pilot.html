@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>NavStudi0 – pilot</title>
+<style>
+  :root { --bg: #000; --fg: #f2f5f7; --muted: #8a97a4; --accent: #ffb020; --route: #3ad0ff; --danger: #ff4d4d; --ok: #4cd98a; --line: #26303b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; }
+  body { display: flex; flex-direction: column; padding: max(10px, env(safe-area-inset-top)) 14px max(10px, env(safe-area-inset-bottom)); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--muted); }
+  .top b { color: var(--accent); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .dot.ok { background: var(--ok); }
+  #msg { margin: 10px 0 4px; border-radius: 14px; padding: 14px 12px; text-align: center; font-weight: 900; font-size: clamp(26px, 9vw, 64px);
+    line-height: 1.05; display: none; letter-spacing: .02em; }
+  #msg.info { display: block; background: #0d3a52; color: #bfeaff; border: 2px solid var(--route); }
+  #msg.ok { display: block; background: #0f3b23; color: #c6ffe0; border: 2px solid var(--ok); }
+  #msg.danger { display: block; background: #5a0d0d; color: #fff; border: 3px solid var(--danger); animation: blink 1s steps(2) infinite; }
+  #msg small { display: block; font-size: 13px; font-weight: 500; opacity: .75; margin-top: 4px; }
+  @keyframes blink { 50% { background: #a31212; } }
+  .main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; text-align: center; gap: 6px; }
+  .lbl { font-size: 14px; color: var(--muted); letter-spacing: .14em; text-transform: uppercase; }
+  #course { font: 800 clamp(96px, 34vw, 260px)/0.95 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); letter-spacing: -.02em; }
+  #course .deg { font-size: .45em; vertical-align: top; }
+  #courseSub { font-size: 16px; color: var(--muted); min-height: 20px; }
+  #leg { font-size: clamp(20px, 6vw, 34px); font-weight: 700; color: var(--route); margin-top: 4px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 14px; padding: 10px 6px; }
+  .tile .v { font: 700 clamp(24px, 8vw, 56px)/1.05 ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+  #rel { font-size: clamp(18px, 5.5vw, 30px); font-weight: 700; color: #ff8a3d; min-height: 1.2em; margin-top: 8px; }
+  #next { font-size: 17px; color: var(--muted); margin-top: 6px; min-height: 22px; }
+  #idle { font-size: 22px; color: var(--muted); padding: 30px 10px; display: none; }
+  .bar { display: flex; gap: 8px; margin-top: 10px; }
+  .bar button { flex: 1; font: 600 15px system-ui; padding: 12px 6px; border-radius: 12px; border: 1px solid var(--line); background: #11161c; color: var(--fg); }
+  .bar button.on { background: var(--accent); color: #1a1200; border-color: var(--accent); }
+  body.night { filter: grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(.6); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    .main { flex-direction: row; flex-wrap: wrap; align-content: center; justify-content: center; gap: 4px 24px; }
+    .block { min-width: 40%; }
+    #course { font-size: clamp(80px, 22vh, 200px); }
+  }
+</style>
+</head>
+<body>
+  <div class="top"><span><span class="dot" id="dot"></span><span id="conn">łączenie…</span></span><b id="mission"></b></div>
+  <div id="msg"></div>
+  <div class="main" id="mainBox">
+    <div class="block">
+      <div class="lbl">Kurs</div>
+      <div id="course">---<span class="deg">°</span></div>
+      <div id="courseSub"></div>
+      <div id="leg"></div>
+    </div>
+    <div class="block">
+      <div class="tiles">
+        <div class="tile"><div class="lbl">Dystans</div><div class="v" id="dist">—</div></div>
+        <div class="tile"><div class="lbl">Czas</div><div class="v" id="time">—</div></div>
+      </div>
+      <div id="rel"></div>
+      <div id="next"></div>
+    </div>
+  </div>
+  <div id="idle">Nawigator jeszcze nie udostępnia trasy.<br>Poczekaj albo poproś o włączenie „Ekran pilota” w aplikacji.</div>
+  <div class="bar">
+    <button id="bVoice">🔈 Włącz lektora</button>
+    <button id="bNight">Tryb nocny</button>
+    <button id="bFull">Pełny ekran</button>
+  </div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} km`);
+const fmtTime = (s) => { if (!isFinite(s)) return '—'; s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const pad3 = (v) => String(Math.round(v) % 360).padStart(3, '0');
+let voice = false, lastKey = '', lastMsg = 0, lastOk = 0, skew = 0;
+
+function speak(text) {
+  if (!voice || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'pl-PL';
+  const v = speechSynthesis.getVoices().find((x) => x.lang && x.lang.toLowerCase().startsWith('pl'));
+  if (v) u.voice = v;
+  u.rate = 1.0;
+  speechSynthesis.speak(u);
+}
+const sayDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} metrów` : `${(m / 1000).toFixed(1).replace('.', ',')} kilometra`);
+
+function render(d) {
+  const ok = d && !d.off && Date.now() - (d.ts || 0) - skew < 15000;
+  $('#mission').textContent = d?.mission || '';
+  const m = d?.msg;
+  const msgEl = $('#msg');
+  if (m && m.text) {
+    msgEl.className = m.level || 'info';
+    msgEl.innerHTML = `${m.text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}<small>${new Date(m.ts).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</small>`;
+    if (m.ts !== lastMsg) { lastMsg = m.ts; speak(m.text.toLowerCase()); if (navigator.vibrate && m.level === 'danger') navigator.vibrate([300, 150, 300]); }
+  } else { msgEl.className = ''; msgEl.textContent = ''; }
+
+  const L = ok ? d.leg : null;
+  $('#mainBox').style.display = L ? '' : 'none';
+  $('#idle').style.display = L ? 'none' : 'block';
+  if (!L) { $('#idle').innerHTML = d?.off ? 'Nawigator wyłączył ekran pilota.' : (ok ? 'Nawigator nie wybrał jeszcze trasy.' : 'Brak danych od nawigatora.<br>Sprawdź, czy telefon jest w tej samej sieci co laptop.'); return; }
+  const mag = d.azMode === 'mag';
+  const course = d.wind ? (mag ? L.hdgMag : L.hdg) : (mag ? L.mag : L.az);
+  $('#course').innerHTML = `${pad3(course)}<span class="deg">°</span>`;
+  $('#courseSub').textContent = [mag ? 'magnetyczny' : 'geograficzny', d.wind ? `z poprawką na wiatr (mapa: ${pad3(mag ? L.mag : L.az)}°)` : ''].filter(Boolean).join(' · ');
+  $('#leg').textContent = `${d.route.name} · WP${L.from} → WP${L.to}  (${L.i}/${d.route.n})`;
+  $('#dist').textContent = fmtDist(L.dist);
+  $('#time').textContent = fmtTime(L.time);
+  $('#rel').textContent = d.rel ? `Od drona: godz. ${d.rel.clock} · ${d.rel.turn}` : '';
+  $('#next').textContent = d.next ? `Następnie: ${pad3(d.wind ? (mag ? d.next.hdgMag : d.next.hdg) : (mag ? d.next.mag : d.next.az))}° · ${fmtDist(d.next.dist)}` : 'Ostatni odcinek trasy';
+  const key = `${d.route.name}|${L.i}|${Math.round(course)}`;
+  if (key !== lastKey) {
+    lastKey = key;
+    speak(`Odcinek ${L.i}. Kurs ${pad3(course).split('').join(' ')}. Odległość ${sayDist(L.dist)}.`);
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/pilot', { cache: 'no-store' });
+    const d = await r.json();
+    if (d.now) skew = d.now - Date.now();
+    lastOk = Date.now();
+    render(d);
+  } catch { /* brak połączenia */ }
+  const fresh = Date.now() - lastOk < 4000;
+  $('#dot').classList.toggle('ok', fresh);
+  $('#conn').textContent = fresh ? 'połączono' : 'brak połączenia z laptopem';
+  setTimeout(poll, 1000);
+}
+
+$('#bVoice').onclick = () => {
+  voice = !voice;
+  $('#bVoice').classList.toggle('on', voice);
+  $('#bVoice').textContent = voice ? '🔊 Lektor włączony' : '🔈 Włącz lektora';
+  if (voice) { lastKey = ''; speak('Lektor włączony.'); }
+  else if ('speechSynthesis' in window) speechSynthesis.cancel();
+};
+$('#bNight').onclick = () => { document.body.classList.toggle('night'); $('#bNight').classList.toggle('on'); };
+$('#bFull').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); };
+if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
+navigator.wakeLock?.request('screen').catch(() => {});
+poll();
+</script>
+</body>
+</html>
