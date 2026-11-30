@@ -11,8 +11,11 @@ NavStudi0 – lokalny serwer.
   w pełnej szczegółowości i okolicę ostatnio oglądanego miejsca.
 
 Wymaga tylko Pythona 3.8+ (bez dodatkowych pakietów).
-Uruchomienie:  python server.py      (opcjonalnie: --port 8765 --no-browser)
+Uruchomienie:  python server.py      (opcjonalnie: --port 8765 --no-browser --local-only --no-radar)
+
+Odbiornik Remote ID (ESP32, firmware z folderu firmware/) wykrywany jest sam po podłączeniu USB.
 """
+import glob
 import json
 import math
 import os
@@ -567,6 +570,268 @@ def ensure_libs():
 
 
 # --------------------------------------------------------------------------
+# Odbiornik Remote ID (ESP32 przez USB) – linie JSON z firmware NavStudi0
+# --------------------------------------------------------------------------
+RADAR_LOCK = threading.Lock()
+RADAR = {"port": None, "fw": None, "hb": None, "hbTime": 0.0, "error": None, "sim": False}
+CONTACTS = {}           # mac -> ostatni stan drona
+TRACK_MAX = 900         # ok. 15 min śladu przy 1 Hz
+CONTACT_KEEP = 900      # s – po tym czasie kontakt znika z listy
+
+
+def _dist_m(lat1, lon1, lat2, lon2):
+    dy = (lat2 - lat1) * 111320.0
+    dx = (lon2 - lon1) * 111320.0 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+def radar_line(raw, now=None):
+    """Jedna linia z odbiornika (bytes albo str)."""
+    now = now or time.time()
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        raw = raw.strip()
+        if not raw.startswith("{"):
+            return
+        msg = json.loads(raw)
+    except ValueError:
+        return
+    src = msg.get("src")
+    with RADAR_LOCK:
+        if src in ("hb", "info"):
+            RADAR["hbTime"] = now
+            if msg.get("fw"):
+                RADAR["fw"] = msg["fw"]
+            if src == "hb":
+                RADAR["hb"] = msg
+            return
+        if src not in ("rid", "lora") or not msg.get("mac") and not msg.get("id"):
+            return
+        key = msg.get("mac") or msg.get("id")
+        c = CONTACTS.get(key)
+        if c is None:
+            c = CONTACTS[key] = {"first": now, "track": []}
+        c.update({k: v for k, v in msg.items() if k != "track"})
+        c["t"] = now
+        if "lat" in msg and "lon" in msg:
+            c["tpos"] = now
+            tr = c["track"]
+            if not tr or _dist_m(tr[-1][1], tr[-1][0], msg["lat"], msg["lon"]) > 3 or now - tr[-1][2] > 10:
+                tr.append([round(msg["lon"], 7), round(msg["lat"], 7), round(now, 1)])
+                del tr[:-TRACK_MAX]
+        for k in [k for k, v in CONTACTS.items() if now - v["t"] > CONTACT_KEEP]:
+            del CONTACTS[k]
+
+
+def radar_snapshot():
+    now = time.time()
+    with RADAR_LOCK:
+        alive = now - RADAR["hbTime"] < 3.5
+        contacts = []
+        for key, c in CONTACTS.items():
+            d = dict(c, key=key, age=round(now - c["t"], 1))
+            if "tpos" in c:
+                d["posAge"] = round(now - c["tpos"], 1)
+            contacts.append(d)
+        return {
+            "status": {"connected": alive, "port": RADAR["port"] if alive or RADAR["sim"] else RADAR["port"],
+                       "fw": RADAR["fw"], "hb": RADAR["hb"] if alive else None, "error": RADAR["error"],
+                       "sim": RADAR["sim"], "lastHb": round(now - RADAR["hbTime"], 1) if RADAR["hbTime"] else None},
+            "contacts": contacts, "now": now,
+        }
+
+
+def find_receiver_ports():
+    """Porty szeregowe, które mogą być odbiornikiem (Espressif VID 303A)."""
+    ports = []
+    if sys.platform.startswith("win"):
+        try:
+            import winreg
+        except ImportError:
+            return []
+        present = set()
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as k:
+                i = 0
+                while True:
+                    try:
+                        present.add(str(winreg.EnumValue(k, i)[1]))
+                    except OSError:
+                        break
+                    i += 1
+        except OSError:
+            return []
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\USB") as k:
+                i = 0
+                while True:
+                    try:
+                        name = winreg.EnumKey(k, i)
+                    except OSError:
+                        break
+                    i += 1
+                    if not name.upper().startswith("VID_303A"):
+                        continue
+                    with winreg.OpenKey(k, name) as k2:
+                        j = 0
+                        while True:
+                            try:
+                                inst = winreg.EnumKey(k2, j)
+                            except OSError:
+                                break
+                            j += 1
+                            try:
+                                with winreg.OpenKey(k2, inst + r"\Device Parameters") as k3:
+                                    pn = str(winreg.QueryValueEx(k3, "PortName")[0])
+                                    if pn in present and pn not in ports:
+                                        ports.append(pn)
+                            except OSError:
+                                pass
+        except OSError:
+            pass
+    elif sys.platform == "darwin":
+        ports = sorted(glob.glob("/dev/cu.usbmodem*"))
+    else:
+        for dev in sorted(glob.glob("/dev/ttyACM*")):
+            vid = ""
+            p = os.path.realpath("/sys/class/tty/%s/device" % os.path.basename(dev))
+            for _ in range(5):
+                f = os.path.join(p, "idVendor")
+                if os.path.exists(f):
+                    try:
+                        vid = open(f).read().strip().lower()
+                    except OSError:
+                        pass
+                    break
+                p = os.path.dirname(p)
+            if vid in ("303a", ""):
+                ports.append(dev)
+    return ports
+
+
+def _read_port(dev, on_line, stop_after=12.0):
+    """Czyta port do odłączenia. Zwraca, gdy przez stop_after s nie przyszła poprawna linia."""
+    opened = time.time()
+    buf = b""
+    if sys.platform.startswith("win"):
+        f = open("\\\\.\\" + dev, "rb", buffering=0)
+        try:
+            while True:
+                ch = f.read(1)
+                if not ch:
+                    break
+                if ch == b"\n":
+                    on_line(buf)
+                    buf = b""
+                elif len(buf) < 4096:
+                    buf += ch
+                with RADAR_LOCK:
+                    last = RADAR["hbTime"]
+                if time.time() - max(last, opened) > stop_after:
+                    break
+        finally:
+            f.close()
+        return
+    import select
+    import termios
+    import tty
+    fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        tty.setraw(fd)
+        attrs = termios.tcgetattr(fd)
+        attrs[4] = attrs[5] = termios.B115200
+        attrs[2] |= termios.CLOCAL | termios.CREAD
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        while True:
+            r, _, _ = select.select([fd], [], [], 1.0)
+            if r:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    ln, buf = buf.split(b"\n", 1)
+                    on_line(ln)
+                buf = buf[-4096:]
+            with RADAR_LOCK:
+                last = RADAR["hbTime"]
+            if time.time() - max(last, opened) > stop_after:
+                break
+    finally:
+        os.close(fd)
+
+
+def radar_loop():
+    while True:
+        if RADAR["sim"]:
+            time.sleep(1)
+            continue
+        ports = find_receiver_ports()
+        if not ports:
+            with RADAR_LOCK:
+                RADAR["port"] = None
+            time.sleep(2)
+            continue
+        for dev in ports:
+            with RADAR_LOCK:
+                RADAR["port"], RADAR["error"] = dev, None
+            try:
+                _read_port(dev, radar_line)
+            except OSError as e:
+                with RADAR_LOCK:
+                    RADAR["error"] = f"{dev}: {e.strerror or e}"
+            if RADAR["sim"]:
+                break
+        time.sleep(1.5)
+
+
+SIM = {"lat": 52.2297, "lon": 21.0122, "t0": 0.0}
+
+
+def sim_loop():
+    """Tryb demonstracyjny: własny dron krąży, obcy przelatuje obok."""
+    while True:
+        time.sleep(0.5)
+        if not RADAR["sim"]:
+            continue
+        now = time.time()
+        t = now - SIM["t0"]
+        lat0, lon0 = SIM["lat"], SIM["lon"]
+        k = 1.0 / (111320.0 * math.cos(math.radians(lat0)))
+        radar_line(json.dumps({"src": "hb", "fw": "sim", "ch": 6, "lock": 1, "ble": 1, "n": 2}), now)
+        a = t / 60.0 * 2 * math.pi  # 1 okrążenie na minutę, promień 350 m
+        e, n = 350 * math.sin(a), 350 * math.cos(a)
+        trk = (math.degrees(a) + 90) % 360
+        radar_line(json.dumps({"src": "rid", "mac": "60:60:1f:00:00:01", "tr": "wb", "rssi": -62, "ch": 6,
+                               "sn": "1581FSIM0000000OWN01", "idt": 1, "uat": 2, "op": "POLsimowner00001",
+                               "lat": lat0 + n / 111320.0, "lon": lon0 + e * k, "st": 2, "ht": 0, "alt": 190.0,
+                               "h": 80.0, "spd": 36.6, "vs": 0.0, "trk": round(trk),
+                               "oplat": lat0, "oplon": lon0, "cat": 1, "cls": 1}), now)
+        s = (t % 240) - 120  # obcy: przelot z SW na NE co 4 min, 12 m/s
+        e2, n2 = -600 + 12 * (s + 120) * 0.7, -900 + 12 * (s + 120) * 0.7
+        if -1000 < e2 < 1400:
+            radar_line(json.dumps({"src": "rid", "mac": "a4:c1:38:00:00:02", "tr": "ble", "rssi": -84,
+                                   "sn": "SIMOBCY0002", "idt": 1, "uat": 2, "op": "POLsimobcy000002",
+                                   "lat": lat0 + n2 / 111320.0, "lon": lon0 + e2 * k, "st": 2, "ht": 0,
+                                   "h": 95.0, "spd": 12.0, "trk": 45, "oplat": lat0 - 0.012, "oplon": lon0 - 0.008}), now)
+
+
+def radar_sim(on, lat=None, lon=None):
+    with RADAR_LOCK:
+        RADAR["sim"] = bool(on)
+        if on:
+            SIM["lat"], SIM["lon"] = float(lat), float(lon)
+            SIM["t0"] = time.time()
+            RADAR["port"] = "symulator"
+        else:
+            RADAR["hbTime"] = 0.0
+            RADAR["port"] = None
+            for k in [k for k in CONTACTS if k in ("60:60:1f:00:00:01", "a4:c1:38:00:00:02")]:
+                del CONTACTS[k]
+
+
+# --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
 class Handler(SimpleHTTPRequestHandler):
@@ -625,6 +890,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(load_json(AREAS_FILE, []))
             if path == "/api/stats":
                 return self.send_json(cache_stats())
+            if path == "/api/radar":
+                return self.send_json(radar_snapshot())
             if path.startswith(("/cache/", "/settings.json", "/areas.json")):
                 return self.send_error(404)
             return super().do_GET()
@@ -684,6 +951,12 @@ class Handler(SimpleHTTPRequestHandler):
                 PILOT.update(body if isinstance(body, dict) else {})
             return self.send_json({"ok": True})
 
+        if path == "/api/radar/sim":
+            on = bool(body.get("on"))
+            if on and (body.get("lat") is None or body.get("lon") is None):
+                return self.send_json({"ok": False, "error": "Brak pozycji"}, 400)
+            radar_sim(on, body.get("lat"), body.get("lon"))
+            return self.send_json({"ok": True, "sim": on})
         if path == "/api/auto":
             DL.set_auto(body.get("enabled", True))
             return self.send_json({"ok": True, "auto": DL.auto})
@@ -781,6 +1054,9 @@ def main():
             DL.enqueue(area_job(area))
         DL.enqueue(base_job())
     threading.Thread(target=start_jobs, daemon=True).start()
+    if "--no-radar" not in args:
+        threading.Thread(target=radar_loop, daemon=True).start()
+    threading.Thread(target=sim_loop, daemon=True).start()
 
     try:
         server = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", port), Handler)

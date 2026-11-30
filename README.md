@@ -31,9 +31,17 @@ Kolejne wersje instalują się jako aktualizacja i nie kasują danych, bo każda
 
 Telefon pilota i tablet muszą być w jednej sieci Wi-Fi. Internet nie jest potrzebny. Najprościej: **telefon pilota włącza hotspot, a tablet się do niego łączy**. Tablet Wi-Fi zwykle nie udostępnia hotspotu, ale tak jest równie dobrze. Następnie w aplikacji: Pilot → wybierz trasę → adres albo kod QR otwierasz na telefonie.
 
+## Radar Remote ID (od v0.8)
+
+Odbiornik ESP32 (firmware wgrywasz raz z laptopa – patrz `desktop/README.md`) podłącz do tabletu kablem USB-C. Android zapyta „Otworzyć NavStudi0 po podłączeniu tego urządzenia?” – zaznacz **zawsze** i zatwierdź. Od tej pory aplikacja sama łączy się z odbiornikiem; stan widać na przycisku **Radar** (zielona kropka). Żeby jednocześnie ładować tablet, użyj huba USB-C z przelotem ładowania (PD).
+
 ## Klawiatura
 
-Z klawiaturą Book Cover działają wszystkie skróty z wersji na komputer (V, C, R, N, B, A, Q, J, G, K, T, 1/2/3, [ ]).
+Z klawiaturą Book Cover działają wszystkie skróty z wersji na komputer (V, C, R, N, B, A, Q, J, D, G, K, T, 1/2/3, [ ]).
+
+## Firmware odbiornika
+
+Folder `firmware/` (PlatformIO, Seeed XIAO ESP32S3). Workflow **Firmware i paczka desktop** buduje go przy każdej zmianie i dokłada do paczki `NavStudi0-desktop` (plik `firmware/navstudi0-rid.bin` + strona wgrywania `flash.html`).
 
 ## Wersja na laptopa
 

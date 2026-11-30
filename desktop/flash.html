@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NavStudi0 – wgrywanie firmware odbiornika</title>
+<style>
+  body { margin: 0; background: #0c1015; color: #e7edf3; font: 15px/1.55 system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h1 b { color: #ffb020; }
+  h2 { font-size: 16px; margin: 26px 0 8px; color: #ffb020; }
+  .box { background: #131920; border: 1px solid #26303b; border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .ok { border-color: #4cd98a; } .bad { border-color: #ff5a5a; }
+  ol { padding-left: 22px; } li { margin: 4px 0; }
+  code { font: 13px ui-monospace, Consolas, monospace; background: #19212a; padding: 1px 5px; border-radius: 4px; }
+  .muted { color: #8a97a4; font-size: 13px; }
+  esp-web-install-button button[slot="activate"] { background: #ffb020; color: #1a1200; border: 0; border-radius: 8px; padding: 12px 20px; font: 700 16px system-ui; cursor: pointer; }
+</style>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<main>
+  <h1>Nav<b>Studi0</b> – firmware odbiornika Remote ID</h1>
+  <div class="muted">Seeed XIAO ESP32S3 (+ Wio-SX1262) · wgrywanie z przeglądarki Chrome lub Edge na komputerze</div>
+
+  <div id="fwState" class="box">Sprawdzam plik firmware…</div>
+
+  <h2>Wgrywanie</h2>
+  <ol>
+    <li>Przykręć antenę Wi-Fi do złącza u.FL na płytce (bez anteny odbiornik słyszy tylko drony tuż obok).</li>
+    <li>Podłącz płytkę kablem USB-C do komputera.</li>
+    <li>Kliknij przycisk poniżej, wybierz port (np. <code>USB JTAG/serial debug unit</code> albo <code>COM…</code>) i potwierdź.</li>
+    <li>Po ok. minucie zobaczysz „Installation complete”. Wróć do aplikacji – zakładka <b>Radar</b> pokaże „Odbiornik działa”.</li>
+  </ol>
+  <div class="box" style="text-align:center">
+    <esp-web-install-button manifest="firmware/manifest.json">
+      <button slot="activate">Wgraj firmware</button>
+      <span slot="unsupported">Ta przeglądarka nie obsługuje Web Serial. Otwórz tę stronę w Chrome albo Edge na komputerze.</span>
+      <span slot="not-allowed">Strona musi być otwarta z aplikacji (adres http://localhost:8765/flash.html).</span>
+    </esp-web-install-button>
+  </div>
+
+  <h2>Gdy płytka nie pojawia się na liście</h2>
+  <ol>
+    <li>Sprawdź kabel – część kabli USB-C tylko ładuje i nie przesyła danych.</li>
+    <li>Tryb wgrywania: odłącz płytkę, przytrzymaj mały przycisk <b>B</b> (BOOT), podłącz kabel i puść przycisk. Spróbuj ponownie.</li>
+    <li>Po wgraniu w trybie BOOT odłącz i podłącz płytkę jeszcze raz.</li>
+  </ol>
+
+  <h2>Uwagi</h2>
+  <ul>
+    <li>Strona potrzebuje internetu tylko do załadowania narzędzia wgrywania. Samo wgrywanie i późniejsza praca odbiornika działają offline.</li>
+    <li>Przed wgraniem zamknij inne programy, które mogą używać portu (np. Arduino IDE). Aplikacja NavStudi0 zwalnia port sama, gdy nie słyszy odbiornika.</li>
+    <li>Żółta dioda na płytce mignie krótko co sekundę (działa) i miga szybko przy każdym odebranym pakiecie Remote ID.</li>
+  </ul>
+</main>
+<script>
+fetch('firmware/navstudi0-rid.bin', { method: 'HEAD' }).then((r) => {
+  const el = document.getElementById('fwState');
+  if (r.ok) {
+    el.className = 'box ok';
+    el.innerHTML = 'Plik firmware jest gotowy (<code>firmware/navstudi0-rid.bin</code>, wersja z <code>manifest.json</code>).';
+  } else {
+    el.className = 'box bad';
+    el.innerHTML = '<b>Brak pliku firmware.</b> Pobierz paczkę <b>NavStudi0-desktop</b> z GitHub → Actions → „Firmware i paczka desktop” i uruchom aplikację z niej – plik jest w folderze <code>firmware/</code>.';
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -365,3 +365,58 @@ html.android #topbar::-webkit-scrollbar { display: none; }
   #gotoForm input { width: 120px; }
   #side { width: 300px; }
 }
+
+/* ---------- radar Remote ID ---------- */
+#btnRadar { display: inline-flex; align-items: center; gap: 6px; }
+#btnRadar .rdot { width: 9px; height: 9px; border-radius: 50%; background: #56606b; box-shadow: 0 0 0 2px rgba(0,0,0,.35); }
+#btnRadar[data-st="on"] .rdot { background: var(--ok); }
+#btnRadar[data-st="sim"] .rdot { background: var(--route); }
+#btnRadar[data-st="alarm"] .rdot { background: var(--danger); animation: rblink 0.8s steps(2) infinite; }
+#btnRadar[data-st="alarm"] { border-color: var(--danger); }
+#btnRadar .rcount { font: 700 11px var(--mono); color: var(--muted); }
+#btnRadar.on .rcount { color: var(--accent-ink); }
+#btnRadar.on .rdot { box-shadow: 0 0 0 2px var(--accent-ink); }
+@keyframes rblink { 50% { opacity: .15; } }
+
+.mk-rid { display: flex; align-items: center; gap: 2px; }
+.mk-rid svg { width: 34px; height: 34px; display: block; overflow: visible; filter: drop-shadow(0 1px 3px rgba(0,0,0,.8)); }
+.mk-rid circle, .mk-rid .rid-arrow path { stroke: #000; stroke-width: 1.6; }
+.mk-rid.own circle, .mk-rid.own .rid-arrow path { fill: #2ee6c8; }
+.mk-rid.foreign circle, .mk-rid.foreign .rid-arrow path { fill: #ff4d4d; }
+.mk-rid .lbl { background: rgba(12,16,21,.88); font: 700 11px var(--mono); padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.mk-rid.own .lbl { color: #2ee6c8; }
+.mk-rid.foreign .lbl { color: #ff8080; }
+.mk-rid.stale { opacity: .45; }
+.mk-rid.alarm svg { animation: rblink 0.8s steps(2) infinite; }
+.mk-rid.sel .lbl { outline: 2px solid #fff; }
+.mk-ridop span { display: block; width: 18px; height: 18px; border-radius: 4px; background: #2a0a0a; color: #ff8080; border: 2px solid #ff4d4d;
+  font: 800 11px/14px var(--mono); text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.7); }
+
+.rstat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; line-height: 1.45; }
+.rstat small { color: var(--muted); }
+.rstat.on { border-color: var(--ok); }
+.rstat.sim { border-color: var(--route); }
+.rstat.off b { color: var(--muted); }
+.rscope { display: block; width: 100%; max-width: 280px; margin: 0 auto; }
+.rscope .ring { fill: none; stroke: var(--line); stroke-width: 1; }
+.rscope .rtx { fill: var(--muted); font: 9px var(--mono); }
+.rscope .rn { fill: var(--accent); font: 700 11px var(--mono); text-anchor: middle; }
+.rscope .me { fill: var(--accent); }
+.rscope .dot { stroke: #000; stroke-width: 1.2; cursor: pointer; }
+.rscope .own { fill: #2ee6c8; }
+.rscope .foreign { fill: #ff4d4d; }
+.rscope .stale { opacity: .4; }
+.rscope .alarm { animation: rblink 0.8s steps(2) infinite; }
+.rcard { border: 1px solid var(--line); border-left: 4px solid #ff4d4d; border-radius: 0; padding: 7px 9px; margin-bottom: 7px; background: var(--panel-2); }
+.rcard.own { border-left-color: #2ee6c8; }
+.rcard.stale { opacity: .6; }
+.rcard.alarm { border-color: var(--danger); }
+.rcard.sel { outline: 1px solid var(--accent); }
+.rcard .rhead { display: flex; align-items: center; gap: 6px; }
+.rcard .rdotc { width: 9px; height: 9px; border-radius: 50%; background: #ff4d4d; }
+.rcard.own .rdotc { background: #2ee6c8; }
+.rcard .rtag { margin-left: auto; font: 700 10px var(--mono); text-transform: uppercase; color: var(--muted); }
+.rcard .rtag.al { margin-left: 4px; color: var(--danger); }
+.rcard .rvals { margin-top: 4px; font-size: 12.5px; }
+.rcard .rmeta { margin-top: 3px; font-size: 11px; color: var(--muted); word-break: break-all; }
+.rcard .btns { margin-top: 6px; }

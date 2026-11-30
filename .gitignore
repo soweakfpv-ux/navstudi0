@@ -5,3 +5,8 @@ local.properties
 *.iml
 .idea/
 app/src/main/assets/www/lib/
+desktop/firmware/*.bin
+firmware/.pio/
+desktop/cache/
+desktop/lib/
+__pycache__/

@@ -1,4 +1,4 @@
-# NavStudi0 – prototyp v0.7
+# NavStudi0 – prototyp v0.8
 
 Mapa offline do lotów: ortofotomapa, satelita i 3D, współrzędne w różnych formatach, trasy z azymutami, rysowanie, ikony i podgląd obrazu z RC 2.
 
@@ -82,11 +82,26 @@ Przyciski **Okno** (W) i **Pół na pół** (S) w górnym pasku. Przy pierwszym 
 | G | siatka MGRS |
 | A / Q | kamera drona / wzorzec przeszukiwania |
 | J | wpis do dziennika |
+| D | radar Remote ID |
 | [ / ] | poprzedni / następny odcinek na ekranie pilota |
 | W / S | okno wideo / pół na pół |
 | prawy przycisk myszy | współrzędne punktu |
 | Enter / Backspace / Esc | koniec rysowania / cofnij punkt / anuluj |
 | Ctrl+Z | cofnij |
+
+## Radar Remote ID (v0.8)
+
+Odbiornik: Seeed XIAO ESP32S3 (+ Wio-SX1262) z anteną Wi-Fi, podłączony kablem USB. Kod firmware jest w folderze `firmware/` repozytorium, a gotowy plik w paczce **NavStudi0-desktop** z GitHub Actions (`firmware/navstudi0-rid.bin`).
+
+1. Wgranie firmware (raz): zakładka **Radar** (D) → **Wgraj firmware do odbiornika** → Chrome/Edge → wybierz port → gotowe po ok. minucie.
+2. Podłącz odbiornik – serwer wykryje go sam (Windows: COM, macOS: `/dev/cu.usbmodem…`, Linux: `/dev/ttyACM…`). Na przycisku Radar zapali się zielona kropka.
+3. Gdy na liście pojawi się Twój dron: **To mój dron** (albo wpisz swój numer operatora w ustawieniach radaru – Twoje drony oznaczą się same).
+4. Pozycja Twojego drona trafia do panelu DRON (kamera, kierunki zegarowe, ekran pilota). Obce drony są czerwone, z pozycją ich pilota (P).
+5. Alarm zbliżenia (domyślnie 500 m od Twojego drona lub pilota): migający znacznik, dźwięk, komunikat na ekranie pilota i wpis w dzienniku. Działa dopiero po oznaczeniu własnego drona.
+
+**Tryb demonstracyjny** (przycisk w zakładce Radar) symuluje dwa drony wokół środka mapy – do nauki obsługi bez odbiornika.
+
+DJI Air 3 w UE nadaje Remote ID przez Wi-Fi (beacon). Drony bez Remote ID (FPV, starsze) są niewidoczne, a dron bez GPS nie nadaje pozycji. Uruchomienie bez szukania odbiornika: `python server.py --no-radar`.
 
 ## Azymuty
 

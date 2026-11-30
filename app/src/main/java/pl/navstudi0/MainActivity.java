@@ -8,6 +8,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,6 +45,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int retries = 0;
+    private UsbReceiver usbReceiver;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -59,6 +61,8 @@ public class MainActivity extends Activity {
             // np. ograniczenia uruchamiania usług w tle – serwer i tak działa w procesie
         }
         ServerHolder.ensureStarted(this);
+        usbReceiver = new UsbReceiver(this, ServerHolder.get(this).radar);
+        usbReceiver.start();
 
         web = new WebView(this);
         setContentView(web);
@@ -159,6 +163,18 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (usbReceiver != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) usbReceiver.scan();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (usbReceiver != null) usbReceiver.stop();
+        super.onDestroy();
     }
 
     @Override

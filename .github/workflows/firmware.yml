@@ -1,0 +1,53 @@
+name: Firmware i paczka desktop
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Pamięć podręczna PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: PlatformIO i esptool
+        run: pip install --upgrade platformio "esptool<5"
+
+      - name: Budowanie firmware (XIAO ESP32S3)
+        run: pio run -d firmware
+
+      - name: Jeden plik do wgrania z przeglądarki
+        run: |
+          B=firmware/.pio/build/xiao_s3
+          APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          esptool.py --chip esp32s3 merge_bin -o desktop/firmware/navstudi0-rid.bin \
+            --flash_mode keep --flash_freq keep --flash_size keep \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
+          ls -la desktop/firmware
+
+      - name: Paczka desktop (aplikacja + firmware)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NavStudi0-desktop
+          path: |
+            desktop/
+            !desktop/cache/
+          retention-days: 60
+
+      - name: Sam firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: NavStudi0-firmware
+          path: desktop/firmware/
+          retention-days: 60

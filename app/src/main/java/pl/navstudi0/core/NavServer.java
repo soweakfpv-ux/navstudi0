@@ -47,6 +47,7 @@ public final class NavServer {
     public final Settings settings;
     public final Tiles tiles;
     public final Downloader dl;
+    public final Radar radar = new Radar();
     private ServerSocket server;
     private final ExecutorService pool = Executors.newFixedThreadPool(24);
     private volatile Map<String, Object> pilot = new LinkedHashMap<>();
@@ -222,6 +223,7 @@ public final class NavServer {
         if (p.equals("/api/jobs")) { json(out, 200, dl.status()); return; }
         if (p.equals("/api/areas")) { json(out, 200, settings.areas()); return; }
         if (p.equals("/api/stats")) { json(out, 200, tiles.stats()); return; }
+        if (p.equals("/api/radar")) { json(out, 200, radar.snapshot()); return; }
         if (p.equals("/api/netinfo")) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("lan", lan);
@@ -284,6 +286,16 @@ public final class NavServer {
                     pilot = new LinkedHashMap<>(body);
                     json(out, 200, ok());
                     return;
+                case "/api/radar/sim": {
+                    boolean on = Boolean.TRUE.equals(body.get("on"));
+                    double lat = Json.num(body.get("lat"), Double.NaN), lon = Json.num(body.get("lon"), Double.NaN);
+                    if (on && (Double.isNaN(lat) || Double.isNaN(lon))) { json(out, 400, err("Brak pozycji")); return; }
+                    radar.sim(on, lat, lon);
+                    Map<String, Object> m = ok();
+                    m.put("sim", on);
+                    json(out, 200, m);
+                    return;
+                }
                 case "/api/auto": {
                     Object en = body.get("enabled");
                     dl.setAuto(!(en instanceof Boolean) || (Boolean) en);

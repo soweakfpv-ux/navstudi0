@@ -466,6 +466,7 @@ const style = {
     grid: { type: 'geojson', data: EMPTY_FC },
     aux: { type: 'geojson', data: EMPTY_FC },
     ticks: { type: 'geojson', data: EMPTY_FC },
+    radar: { type: 'geojson', data: EMPTY_FC },
   },
   layers: [
     { id: 'bg', type: 'background', paint: { 'background-color': '#0b0f14' } },
@@ -496,6 +497,13 @@ const style = {
     { id: 'route-ticks', type: 'circle', source: 'ticks', minzoom: 13,
       paint: { 'circle-radius': ['case', ['==', ['get', 'major'], true], 3.6, 2.2], 'circle-color': '#ffffff',
         'circle-stroke-color': '#001018', 'circle-stroke-width': 1.2 } },
+    { id: 'radar-track', type: 'line', source: 'radar', filter: ['==', ['get', 'kind'], 'track'],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-width': 2.2, 'line-opacity': 0.75 } },
+    { id: 'radar-vec', type: 'line', source: 'radar', filter: ['==', ['get', 'kind'], 'vec'],
+      paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-dasharray': [1.5, 1.5] } },
+    { id: 'radar-op', type: 'line', source: 'radar', filter: ['==', ['get', 'kind'], 'op'],
+      paint: { 'line-color': ['get', 'color'], 'line-width': 1, 'line-opacity': 0.5, 'line-dasharray': [2, 3] } },
   ],
 };
 
@@ -1368,7 +1376,7 @@ const PANELS = {
         <h3>Skróty klawiszowe</h3>
         <div class="stats" style="line-height:1.7">
           V zaznacz · C współrzędne · I ikona · R trasa · N namiar · B wcięcie wstecz · L linia · P obszar · F odręcznie · O obszar offline · X usuń<br>
-          A kamera · Q przeszukiwanie · J wpis do dziennika · [ ] odcinek pilota · G siatka MGRS · 
+          A kamera · Q przeszukiwanie · J wpis do dziennika · D radar · [ ] odcinek pilota · G siatka MGRS · 
           1/2/3 podkład · T 3D · K kompas (duży / mały / ukryty) · W okno wideo · S pół na pół<br>
           Enter koniec rysowania · Backspace cofnij punkt · Esc anuluj · Ctrl+Z cofnij<br>
           Prawy przycisk myszy = współrzędne · prawy + przeciągnięcie = obrót
@@ -2314,6 +2322,7 @@ function applyTips() {
   Tip.set('#gotoInput', 'Idź do współrzędnych', 'Enter', 'Wpisz DD, DMS, MGRS, UTM albo PUWG – mapa przejdzie w to miejsce.');
   Tip.set('.fmt', 'Format współrzędnych', '', 'W tym formacie współrzędne są kopiowane i pokazywane.');
   Tip.set('[data-panel="mission"]', 'Misja', '', 'Nazwa, notatki, prędkość i wiatr, pierścienie, plik misji i karta odpraw.');
+  Tip.set('#btnRadar', 'Radar Remote ID', 'D', 'Drony z odbiornika USB: swój i obce na mapie, alarm zbliżenia, pozycja Twojego drona.');
   Tip.set('[data-panel="offline"]', 'Mapy offline', '', 'Pobieranie w tle, obszary lotów, zajętość dysku.');
   Tip.set('[data-panel="data"]', 'Dane i ikony', '', 'Eksport/import GeoJSON i własne ikony SVG.');
   Tip.set('[data-panel="settings"]', 'Ustawienia', '', 'Azymuty i deklinacja, formaty, wideo, kompas, tryby wyświetlania.');
@@ -3536,6 +3545,350 @@ $('#gotoForm').addEventListener('submit', (e) => {
   $('#gotoInput').blur();
 });
 
+/* =====================================================================
+   Radar Remote ID – odbiornik ESP32 podłączony przez USB (serwer: /api/radar)
+   ===================================================================== */
+const RADAR_DEFAULT = { own: {}, orn: '', feed: true, alarm: 500, sound: true, tracks: true, ops: true };
+state.radar = Object.assign({}, RADAR_DEFAULT, store.get('radar', {}));
+const saveRadar = () => store.set('radar', state.radar);
+const normId = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const RID_TR = { wb: 'Wi-Fi beacon', nan: 'Wi-Fi NAN', ble: 'Bluetooth', lora: 'LoRa' };
+const RID_ST = ['nieznany', 'na ziemi', 'w powietrzu', 'awaria', 'awaria systemu'];
+
+const Radar = {
+  status: null, contacts: [], markers: new Map(), opMarkers: new Map(), alerted: new Map(),
+  timer: null, sel: null, lastDroneSave: 0, failures: 0,
+
+  async poll() {
+    clearTimeout(this.timer);
+    try {
+      const r = await fetch('/api/radar', { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      this.failures = 0;
+      this.status = d.status;
+      this.contacts = (d.contacts || []).map((c) => this.decorate(c));
+    } catch {
+      this.failures++;
+      this.status = null;
+      this.contacts = [];
+    }
+    try { this.afterUpdate(); } catch (e) { console.error('radar', e); }
+    const live = this.status?.connected || this.status?.sim;
+    this.timer = setTimeout(() => this.poll(), live ? 1000 : (this.failures > 5 ? 8000 : 3000));
+  },
+
+  isOwn(c) {
+    if (c.sn && state.radar.own[c.sn]) return true;
+    const orn = normId(state.radar.orn).slice(0, 16), op = normId(c.op).slice(0, 16);
+    return orn.length >= 12 && op.length >= 12 && (op.startsWith(orn) || orn.startsWith(op));
+  },
+  decorate(c) {
+    c.own = this.isOwn(c);
+    c.hasPos = Number.isFinite(c.lat) && Number.isFinite(c.lon);
+    c.fresh = c.hasPos && (c.posAge ?? 99) < 10;
+    c.name = c.own ? (state.radar.own[c.sn]?.name || 'Mój dron') : (c.desc || (c.sn ? `…${c.sn.slice(-6)}` : c.key));
+    return c;
+  },
+  ownContact() {
+    return this.contacts.filter((c) => c.own && c.hasPos).sort((a, b) => (a.posAge ?? 99) - (b.posAge ?? 99))[0] || null;
+  },
+  /** punkt odniesienia: pozycja pilota z Remote ID → ikona Start / WP1 → środek mapy */
+  refPoint() {
+    const o = this.ownContact();
+    if (o && Number.isFinite(o.oplat) && Number.isFinite(o.oplon)) return { c: [o.oplon, o.oplat], name: 'pilot (Remote ID)' };
+    const t = takeoffPoint();
+    if (t) return t;
+    const m = map.getCenter();
+    return { c: [m.lng, m.lat], name: 'środek mapy' };
+  },
+
+  afterUpdate() {
+    const o = this.ownContact();
+    if (o && o.fresh && state.radar.feed) this.feedDrone(o);
+    this.checkAlarms(o);
+    this.renderMap();
+    this.updateButton();
+    if (Side.current === 'radar') this.updatePanel();
+  },
+
+  feedDrone(o) {
+    const pos = [o.lon, o.lat];
+    const d = state.drone || { hdg: null };
+    state.drone = { ...d, pos, src: 'Remote ID', time: Date.now() };
+    if (droneMarker) droneMarker.setLngLat(pos); else renderDrone();
+    updateHud(false);
+    window.Compass?.updateMarks();
+    if (Date.now() - this.lastDroneSave > 5000) { saveDrone(); this.lastDroneSave = Date.now(); }
+  },
+
+  ownConfigured() { return Object.keys(state.radar.own).length > 0 || normId(state.radar.orn).length >= 12; },
+  checkAlarms(own) {
+    // dopóki nie wiadomo, który dron jest Twój, alarm odezwałby się na Twój własny dron
+    const lim = this.ownConfigured() ? (+state.radar.alarm || 0) : 0;
+    let active = false;
+    if (lim > 0) {
+      const ref = this.refPoint().c;
+      for (const c of this.contacts) {
+        c.alarm = false;
+        if (c.own || !c.fresh) continue;
+        const p = [c.lon, c.lat];
+        const dPilot = legInfo(ref, p).dist;
+        const dDrone = own?.fresh ? legInfo([own.lon, own.lat], p).dist : Infinity;
+        const dmin = Math.min(dPilot, dDrone);
+        if (dmin > lim) continue;
+        c.alarm = true;
+        active = true;
+        const last = this.alerted.get(c.key) || 0;
+        if (Date.now() - last < 60000) continue;
+        this.alerted.set(c.key, Date.now());
+        const fromDrone = dDrone <= dPilot;
+        const r = fromDrone ? relInfo(p) : null;
+        const where = fromDrone ? `${fmtDist(dDrone)} od Twojego drona${r?.rel != null ? `, godz. ${r.clock}` : ''}` : `${fmtDist(dPilot)} od pilota`;
+        const msg = `Obcy dron ${c.name}: ${where}`;
+        toast('⚠ ' + msg);
+        if (state.radar.sound) this.beep();
+        if (state.pilot?.on) pilotMessage(`OBCY DRON · ${where}`, 'danger');
+        state.log.push({ id: uid(), t: Date.now(), pos: p, src: 'radar', note: msg + (c.op ? ` (operator ${c.op})` : '') });
+        saveLog();
+        renderLog();
+      }
+    }
+    this.alarmActive = active;
+  },
+  beep() {
+    try {
+      const ctx = this.ac || (this.ac = new (window.AudioContext || window.webkitAudioContext)());
+      ctx.resume?.();
+      [0, 0.22].forEach((t0) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 1150; o.type = 'square';
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + t0);
+        g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t0 + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t0 + 0.16);
+        o.connect(g).connect(ctx.destination);
+        o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + 0.18);
+      });
+    } catch { /* brak dźwięku */ }
+  },
+
+  updateButton() {
+    const b = $('#btnRadar'); if (!b) return;
+    const s = this.status;
+    b.dataset.st = this.alarmActive ? 'alarm' : s?.sim ? 'sim' : s?.connected ? 'on' : 'off';
+    const n = this.contacts.filter((c) => c.fresh).length;
+    $('#radarCount').textContent = n ? String(n) : '';
+  },
+
+  /* ---------- mapa ---------- */
+  renderMap() {
+    const feats = [];
+    const seen = new Set(), seenOp = new Set();
+    for (const c of this.contacts) {
+      if (!c.hasPos || (c.posAge ?? 0) > 300) continue;
+      const color = c.own ? '#2ee6c8' : '#ff4d4d';
+      if (state.radar.tracks && c.track?.length > 1) {
+        feats.push({ type: 'Feature', properties: { color, kind: 'track', own: c.own },
+          geometry: { type: 'LineString', coordinates: c.track.map((p) => [p[0], p[1]]) } });
+      }
+      if (c.fresh && Number.isFinite(c.trk) && (c.spd || 0) > 0.5) {
+        const e = GEO.direct(c.lat, c.lon, c.trk, Math.min(c.spd * 30, 2000));
+        feats.push({ type: 'Feature', properties: { color, kind: 'vec' },
+          geometry: { type: 'LineString', coordinates: [[c.lon, c.lat], [e.lon, e.lat]] } });
+      }
+      const ownOnDrone = c.own && state.radar.feed && c.fresh;
+      if (!ownOnDrone) {
+        seen.add(c.key);
+        let m = this.markers.get(c.key);
+        if (!m) {
+          const el = document.createElement('div');
+          el.innerHTML = '<svg viewBox="-17 -17 34 34"><g class="rid-arrow"><path d="M0,-16 L5.5,-6.5 L-5.5,-6.5Z"/></g><circle r="6.5"/></svg><span class="lbl"></span>';
+          el.addEventListener('click', (ev) => { ev.stopPropagation(); this.select(c.key); });
+          m = new maplibregl.Marker({ element: el }).setLngLat([c.lon, c.lat]).addTo(map);
+          this.markers.set(c.key, m);
+        }
+        const el = m.getElement();
+        el.className = `mk mk-rid ${c.own ? 'own' : 'foreign'}${c.fresh ? '' : ' stale'}${c.alarm ? ' alarm' : ''}${this.sel === c.key ? ' sel' : ''}`;
+        m.setLngLat([c.lon, c.lat]);
+        el.querySelector('.lbl').textContent = `${c.name}${Number.isFinite(c.h) ? ` · ${Math.round(c.h)} m` : ''}${c.fresh ? '' : ` · ${fmtAge(c.posAge)}`}`;
+        el.dataset.trk = Number.isFinite(c.trk) ? c.trk : '';
+      }
+      if (state.radar.ops && !c.own && Number.isFinite(c.oplat) && Number.isFinite(c.oplon)) {
+        seenOp.add(c.key);
+        let m = this.opMarkers.get(c.key);
+        if (!m) {
+          const el = document.createElement('div');
+          el.className = 'mk mk-ridop';
+          el.innerHTML = '<span>P</span>';
+          el.title = 'Pilot obcego drona (pozycja z Remote ID)';
+          el.addEventListener('click', (ev) => { ev.stopPropagation(); this.select(c.key); });
+          m = new maplibregl.Marker({ element: el }).setLngLat([c.oplon, c.oplat]).addTo(map);
+          this.opMarkers.set(c.key, m);
+        }
+        m.setLngLat([c.oplon, c.oplat]);
+        feats.push({ type: 'Feature', properties: { color: '#ff4d4d', kind: 'op' },
+          geometry: { type: 'LineString', coordinates: [[c.oplon, c.oplat], [c.lon, c.lat]] } });
+      }
+    }
+    for (const [k, m] of this.markers) if (!seen.has(k)) { m.remove(); this.markers.delete(k); }
+    for (const [k, m] of this.opMarkers) if (!seenOp.has(k)) { m.remove(); this.opMarkers.delete(k); }
+    map.getSource('radar')?.setData({ type: 'FeatureCollection', features: feats });
+    this.rotateArrows();
+  },
+  rotateArrows() {
+    const b = map.getBearing();
+    for (const m of this.markers.values()) {
+      const el = m.getElement(), a = el.querySelector('.rid-arrow'), t = el.dataset.trk;
+      a.style.display = t === '' ? 'none' : '';
+      if (t !== '') a.setAttribute('transform', `rotate(${+t - b})`);
+    }
+  },
+  select(key) {
+    this.sel = key;
+    const c = this.contacts.find((x) => x.key === key);
+    if (c?.hasPos) map.easeTo({ center: [c.lon, c.lat], duration: 500 });
+    Side.open('radar');
+    this.renderMap();
+  },
+
+  /* ---------- panel ---------- */
+  setOwn(key, own) {
+    const c = this.contacts.find((x) => x.key === key);
+    if (!c?.sn) { toast('Ten dron nie nadał jeszcze numeru seryjnego – spróbuj za chwilę'); return; }
+    if (own) state.radar.own[c.sn] = { name: state.radar.own[c.sn]?.name || 'Mój dron', added: Date.now() };
+    else delete state.radar.own[c.sn];
+    saveRadar();
+    if (!own && c.op && normId(state.radar.orn) && this.isOwn({ ...c, sn: null })) toast('Dron nadal pasuje do Twojego numeru operatora (ustawienia radaru)');
+    this.contacts = this.contacts.map((x) => this.decorate(x));
+    this.afterUpdate();
+  },
+  scopeSVG() {
+    const ref = this.refPoint();
+    const pts = this.contacts.filter((c) => c.hasPos && (c.posAge ?? 0) < 120).map((c) => ({ c, L: legInfo(ref.c, [c.lon, c.lat]) }));
+    const far = Math.max(200, ...pts.map((p) => p.L.dist));
+    const R = [250, 500, 1000, 2000, 5000, 10000, 20000].find((r) => r >= far * 1.1) || 50000;
+    const S = 120, k = S / R;
+    let g = '';
+    for (const f of [0.25, 0.5, 0.75, 1]) g += `<circle class="ring" r="${S * f}"/>`;
+    g += `<path class="ring" d="M${-S},0H${S}M0,${-S}V${S}"/>`;
+    g += `<text class="rtx" x="3" y="${-S + 11}">${fmtDist(R)}</text><text class="rtx" x="3" y="${-S / 2 + 11}">${fmtDist(R / 2)}</text>`;
+    g += `<text class="rn" y="${-S - 4}">N</text>`;
+    for (const { c, L } of pts) {
+      const x = Math.sin(L.az * D2R) * L.dist * k, y = -Math.cos(L.az * D2R) * L.dist * k;
+      const cls = `${c.own ? 'own' : 'foreign'}${c.fresh ? '' : ' stale'}${c.alarm ? ' alarm' : ''}`;
+      const arrow = Number.isFinite(c.trk) ? `<path class="${cls}" transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${c.trk})" d="M0,-11 L3.5,-4 L-3.5,-4Z"/>` : '';
+      g += `${arrow}<circle class="dot ${cls}" data-rkey="${esc(c.key)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${this.sel === c.key ? 6 : 4.5}"/>`;
+    }
+    g += '<circle class="me" r="3.5"/>';
+    return `<svg class="rscope" viewBox="-136 -136 272 272">${g}</svg><div class="note" style="text-align:center">Środek: ${esc(ref.name)} · północ u góry</div>`;
+  },
+  statusHTML() {
+    const s = this.status;
+    if (!s) return '<div class="rstat off">Brak połączenia z serwerem aplikacji</div>';
+    const hint = !this.ownConfigured() && this.contacts.length
+      ? '<div class="rstat sim"><b>Oznacz swojego drona</b> przyciskiem „To mój dron” albo wpisz numer operatora w ustawieniach poniżej. Do tego czasu alarm zbliżenia jest wyłączony.</div>' : '';
+
+    if (s.sim) return '<div class="rstat sim"><b>Tryb demonstracyjny</b> – drony są symulowane wokół miejsca z mapy.</div>' + hint;
+    if (s.connected) {
+      const h = s.hb || {};
+      return `<div class="rstat on"><b>Odbiornik działa</b> · ${esc(s.port || 'USB')} · firmware ${esc(s.fw || '?')}<br>
+        <small>Wi-Fi kanał ${h.ch ?? '—'}${h.lock ? ' (zatrzymany na dronie)' : ''} · ramki: Wi-Fi ${h.wb ?? 0}, NAN ${h.nan ?? 0}, BLE ${h.bt ?? 0}${h.drop ? ` · zgubione ${h.drop}` : ''}</small></div>` + hint;
+    }
+    const how = IS_ANDROID ? 'Podłącz odbiornik kablem USB-C i zezwól aplikacji na dostęp.' : 'Podłącz odbiornik kablem USB – aplikacja wykryje go sama.';
+    return `<div class="rstat off"><b>Brak odbiornika</b>${s.port ? ` · ${esc(s.port)}` : ''}${s.lastHb != null ? ` · ostatni sygnał ${fmtAge(s.lastHb)}` : ''}<br><small>${esc(s.error || how)}</small></div>` + hint;
+  },
+  listHTML() {
+    const ref = this.refPoint().c;
+    const list = [...this.contacts].sort((a, b) => (b.own - a.own) || (b.alarm - a.alarm) || ((a.age ?? 0) - (b.age ?? 0)));
+    if (!list.length) return '<div class="note">Brak dronów w zasięgu. Remote ID nadają drony z oznaczeniem klasy (C0–C6) i z modułem Remote ID; drony FPV i starsze modele zwykle nie nadają.</div>';
+    return list.map((c) => {
+      const L = c.hasPos ? legInfo(ref, [c.lon, c.lat]) : null;
+      const r = !c.own && c.hasPos ? relInfo([c.lon, c.lat]) : null;
+      const vals = [];
+      if (L) vals.push(`${fmtDist(L.dist)} · ${settings.azMode === 'mag' ? `${L.mag.toFixed(0)}° mag.` : `${L.az.toFixed(0)}°`} od punktu`);
+      if (r?.rel != null) vals.push(`<b>godz. ${r.clock}</b> od drona, ${fmtDist(r.dist)}`);
+      if (Number.isFinite(c.h)) vals.push(`wys. ${Math.round(c.h)} m${c.ht === 1 ? ' nad terenem' : ' od startu'}`);
+      if (Number.isFinite(c.spd)) vals.push(`${c.spd.toFixed(1)} m/s`);
+      if (Number.isFinite(c.trk)) vals.push(`kierunek ${Math.round(c.trk)}°`);
+      const meta = [RID_TR[c.tr] || c.tr, Number.isFinite(c.rssi) ? `${c.rssi} dBm` : '', `${fmtAge(c.age)}`,
+        c.st != null && c.st !== 2 ? RID_ST[c.st] || '' : '', c.hasPos ? '' : 'bez pozycji (brak GPS?)'].filter(Boolean).join(' · ');
+      const id = [c.sn ? `SN ${esc(c.sn)}` : '', c.op ? `operator ${esc(c.op)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="rcard ${c.own ? 'own' : 'foreign'}${c.fresh ? '' : ' stale'}${c.alarm ? ' alarm' : ''}${this.sel === c.key ? ' sel' : ''}" data-rcard="${esc(c.key)}">
+        <div class="rhead"><span class="rdotc"></span><b>${esc(c.name)}</b><span class="rtag">${c.own ? 'swój' : 'obcy'}</span>${c.alarm ? '<span class="rtag al">blisko</span>' : ''}</div>
+        <div class="rvals">${vals.join(' · ') || '—'}</div>
+        <div class="rmeta">${meta}${id ? `<br>${id}` : ''}</div>
+        <div class="btns">
+          ${c.own ? `<button class="btn sm" data-rown="0">Nie mój</button><button class="btn sm" data-rname>Nazwa</button>` : `<button class="btn sm primary" data-rown="1">To mój dron</button>`}
+          ${c.hasPos ? `<button class="btn sm" data-rshow>Pokaż</button><button class="btn sm" data-copy="${esc(formatCoord(state.fmt, c.lat, c.lon))}">Kopiuj poz.</button>` : ''}
+        </div></div>`;
+    }).join('');
+  },
+  updatePanel() {
+    const st = $('#rdStatus'), sc = $('#rdScope'), li = $('#rdList');
+    if (!st) return;
+    st.innerHTML = this.statusHTML();
+    sc.innerHTML = this.scopeSVG();
+    li.innerHTML = this.listHTML();
+    $('#rdCount').textContent = this.contacts.length ? `(${this.contacts.length})` : '';
+    $('#rdSim').textContent = this.status?.sim ? 'Wyłącz tryb demonstracyjny' : 'Tryb demonstracyjny';
+  },
+  async sim(on) {
+    const c = map.getCenter();
+    try {
+      await fetch('/api/radar/sim', { method: 'POST', body: JSON.stringify({ on, lat: c.lat, lon: c.lng }) });
+      toast(on ? 'Tryb demonstracyjny: drony krążą wokół środka mapy' : 'Tryb demonstracyjny wyłączony');
+    } catch { toast('Serwer aplikacji nie odpowiada'); }
+    this.poll();
+  },
+};
+const fmtAge = (s) => (s == null ? '—' : s < 1.5 ? 'teraz' : s < 60 ? `${Math.round(s)} s temu` : s < 3600 ? `${Math.round(s / 60)} min temu` : `${Math.round(s / 3600)} h temu`);
+map.on('rotate', () => Radar.rotateArrows());
+
+Object.assign(PANELS, {
+  radar: {
+    title: 'Radar Remote ID',
+    render(body) {
+      const R = state.radar;
+      body.innerHTML = `
+        <div id="rdStatus"></div>
+        <div id="rdScope"></div>
+        <h3>Drony <span id="rdCount" class="muted"></span></h3>
+        <div id="rdList"></div>
+        <h3>Ustawienia radaru</h3>
+        <div class="row"><label><input type="checkbox" id="rFeed"> Pozycja mojego drona z Remote ID (panel DRON, kamera, kierunki)</label></div>
+        <div class="row"><label>Mój numer operatora</label><input type="text" id="rOrn" placeholder="POL…" spellcheck="false" style="flex:1;min-width:0"></div>
+        <div class="note">Drony nadające ten numer są od razu oznaczane jako Twoje. Wystarczy pierwsze 16 znaków (bez 3 cyfr tajnych).</div>
+        <div class="row"><label>Alarm, gdy obcy dron bliżej niż</label><select id="rAlarm">
+          <option value="0">wyłączony</option><option value="200">200 m</option><option value="300">300 m</option><option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select></div>
+        <div class="row"><label><input type="checkbox" id="rSound"> Dźwięk alarmu</label><label><input type="checkbox" id="rTracks"> Ślady lotu</label><label><input type="checkbox" id="rOps"> Piloci obcych</label></div>
+        <div class="btns"><button class="btn sm" id="rdSim">Tryb demonstracyjny</button>${IS_ANDROID ? '' : '<button class="btn sm" id="rdFlash">Wgraj firmware do odbiornika</button>'}</div>
+        <div class="note">Alarm liczy odległość od Twojego drona i od punktu odniesienia (pozycja pilota z Remote ID, ikona Start albo WP1). Pojawia się na mapie, na ekranie pilota i w dzienniku. Drony bez Remote ID (FPV, starsze modele) są niewidoczne, a dron bez GPS nie nadaje pozycji.</div>`;
+      const ck = (id, key) => { const el = $('#' + id, body); el.checked = !!R[key]; el.onchange = () => { R[key] = el.checked; saveRadar(); Radar.afterUpdate(); }; };
+      ck('rFeed', 'feed'); ck('rSound', 'sound'); ck('rTracks', 'tracks'); ck('rOps', 'ops');
+      $('#rOrn', body).value = R.orn || '';
+      $('#rOrn', body).onchange = (e) => { R.orn = e.target.value.trim(); saveRadar(); Radar.contacts = Radar.contacts.map((c) => Radar.decorate(c)); Radar.afterUpdate(); };
+      $('#rAlarm', body).value = String(R.alarm);
+      $('#rAlarm', body).onchange = (e) => { R.alarm = +e.target.value; saveRadar(); Radar.alerted.clear(); Radar.afterUpdate(); };
+      $('#rdSim', body).onclick = () => Radar.sim(!Radar.status?.sim);
+      $('#rdFlash', body)?.addEventListener('click', () => window.open('/flash.html', '_blank'));
+      $('#rdList', body).addEventListener('click', (e) => {
+        const card = e.target.closest('[data-rcard]'); if (!card) return;
+        const key = card.dataset.rcard;
+        const b = e.target.closest('button');
+        if (b?.dataset.rown != null) Radar.setOwn(key, b.dataset.rown === '1');
+        else if (b?.hasAttribute('data-rshow')) Radar.select(key);
+        else if (b?.hasAttribute('data-rname')) {
+          const c = Radar.contacts.find((x) => x.key === key);
+          const v = prompt('Nazwa drona', state.radar.own[c.sn]?.name || 'Mój dron');
+          if (v != null && c?.sn) { state.radar.own[c.sn] = { ...(state.radar.own[c.sn] || {}), name: v.trim() || 'Mój dron' }; saveRadar(); Radar.contacts = Radar.contacts.map((x) => Radar.decorate(x)); Radar.afterUpdate(); }
+        } else if (!b) { Radar.sel = key; Radar.afterUpdate(); }
+      });
+      $('#rdScope', body).addEventListener('click', (e) => { const d = e.target.closest('[data-rkey]'); if (d) Radar.select(d.dataset.rkey); });
+      Radar.updatePanel();
+    },
+  },
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea, select')) { if (e.key === 'Escape') e.target.blur(); return; }
   if (e.ctrlKey || e.metaKey) {
@@ -3553,6 +3906,7 @@ document.addEventListener('keydown', (e) => {
     case 'k': Compass.cycle(); break;
     case 'g': setGrid(!state.grid); break;
     case 'j': addLogEntry(); break;
+    case 'd': Side.toggle('radar'); break;
     case '[': pilotLeg(-1); break;
     case ']': pilotLeg(1); break;
     case 'w': setVideoMode(Video.mode === 'float' ? 'hidden' : 'float'); break;
@@ -3607,6 +3961,7 @@ applyTips();
 applyTheme();
 $('#stZoom').textContent = `z ${map.getZoom().toFixed(1)}`;
 pollJobs();
+Radar.poll();
 
 if (IS_ANDROID) $('#stDefault').textContent = 'Przytrzymaj mapę = współrzędne punktu';
 

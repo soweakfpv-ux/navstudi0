@@ -1,0 +1,11 @@
+{
+  "name": "NavStudi0 – odbiornik Remote ID",
+  "version": "0.1",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [{ "path": "navstudi0-rid.bin", "offset": 0 }]
+    }
+  ]
+}
