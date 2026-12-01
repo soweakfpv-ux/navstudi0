@@ -656,6 +656,8 @@ function renderFeatures() {
 }
 
 function renderDraftMarkers() {
+  const bar = $('#draftBar');
+  if (bar) bar.hidden = !(state.draft && state.draft.coords.length && ['line', 'polygon', 'route'].includes(state.draft.kind));
   draftMarkers.forEach((m) => m.remove());
   draftMarkers = [];
   const d = state.draft;
@@ -719,9 +721,9 @@ function setColor(c, applyToSelected = true) {
 const HINTS = {
   coords: () => `Kliknij punkt – współrzędne trafią do schowka (${FORMATS.find((f) => f.id === state.fmt).label})`,
   icon: () => `Kliknij, aby postawić: „${iconById(state.iconId).name}” · możesz też przeciągnąć ikonę z paska`,
-  route: () => 'Klikaj kolejne punkty trasy · Enter / dwuklik = koniec · Backspace = cofnij punkt · Esc = anuluj',
-  line: () => 'Klikaj kolejne punkty · Enter / dwuklik = koniec · Backspace = cofnij punkt · Esc = anuluj',
-  polygon: () => 'Klikaj wierzchołki obszaru · Enter / dwuklik = koniec · Esc = anuluj',
+  route: () => (IS_ANDROID ? 'Dotykaj kolejne punkty trasy · przyciski na mapie: Zakończ / Cofnij punkt / Anuluj' : 'Klikaj kolejne punkty trasy · Enter / dwuklik = koniec · Backspace = cofnij punkt · Esc = anuluj'),
+  line: () => (IS_ANDROID ? 'Dotykaj kolejne punkty · przyciski na mapie: Zakończ / Cofnij punkt / Anuluj' : 'Klikaj kolejne punkty · Enter / dwuklik = koniec · Backspace = cofnij punkt · Esc = anuluj'),
+  polygon: () => (IS_ANDROID ? 'Dotykaj wierzchołki obszaru · przyciski na mapie: Zakończ / Cofnij punkt / Anuluj' : 'Klikaj wierzchołki obszaru · Enter / dwuklik = koniec · Esc = anuluj'),
   freehand: () => 'Przytrzymaj przycisk i rysuj',
   erase: () => 'Kliknij obiekt, aby go usunąć',
   area: () => 'Przeciągnij prostokąt wokół miejsca lotów – pobierze się w pełnej szczegółowości',
@@ -891,6 +893,10 @@ map.on('click', (e) => {
     if (state.cam.mode === 'fwd') setDrone(c, 'wskazana (kamera)'); else { state.cam.target = c; saveCam(); }
     Side.open('camera'); runCamera();
   } else if (t === 'search') setSearchDatum(snapLngLat(e.lngLat, e.point));
+});
+$('#draftBar')?.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-draft]')?.dataset.draft;
+  if (a === 'finish') finishDraft(); else if (a === 'undo') removeLastVertex(); else if (a === 'cancel') cancelDraft();
 });
 map.on('dblclick', (e) => {
   if (['line', 'polygon', 'route'].includes(state.tool) && state.draft) { e.preventDefault(); finishDraft(); }
