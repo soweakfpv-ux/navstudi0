@@ -101,6 +101,7 @@ Z klawiaturą (PC albo Book Cover na tablecie) działają skróty: V, C, I, R, N
    git tag v0.8.2
    git push origin main v0.8.2
    ```
+   Bez gita z wiersza poleceń: **Actions → Wydanie (Android + PC) → Run workflow** i wpisz znacznik, np. `v0.8.2`.
 4. Workflow **Wydanie (Android + PC)** zbuduje APK, `NavStudi0.exe` z paczką PC i firmware, a potem utworzy wydanie w **Releases**. Trwa to ok. 10 minut.
 
 Pliki z zakładki Actions (artefakty) służą do testów i znikają po 30–60 dniach. Wydania w Releases zostają na stałe.
