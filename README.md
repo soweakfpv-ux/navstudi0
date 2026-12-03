@@ -75,6 +75,8 @@ Odbiornik: Seeed XIAO ESP32S3 (+ Wio-SX1262) z anteną Wi-Fi.
 
 **Tryb demonstracyjny** w zakładce Radar pozwala poćwiczyć obsługę bez odbiornika.
 
+Obudowa do druku 3D (60 × 38 × 22 mm, gniazdo SMA na antenę, gniazdo statywowe 1/4"): folder [`hardware/obudowa-odbiornika`](hardware/obudowa-odbiornika).
+
 ## Klawiatura
 
 Z klawiaturą (PC albo Book Cover na tablecie) działają skróty: V, C, I, R, N, B, A, Q, L, P, F, O, X, J, D, G, K, T, 1/2/3, [ ], na PC także W / S (podgląd wideo). Pełna lista: ⚙ Ustawienia albo instrukcja.
