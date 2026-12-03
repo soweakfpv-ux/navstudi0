@@ -32,7 +32,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlparse
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# Wersja .exe (PyInstaller) trzyma pliki obok programu, a nie w katalogu tymczasowym
+ROOT = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 CACHE = os.path.join(ROOT, "cache")
 LIBDIR = os.path.join(ROOT, "lib")
 UA = "Mozilla/5.0 (compatible; NavStudi0/0.4; offline map cache)"

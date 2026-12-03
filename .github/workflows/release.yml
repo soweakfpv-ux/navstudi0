@@ -1,0 +1,161 @@
+name: Wydanie (Android + PC)
+
+# Nowa wersja do pobrania powstaje po wypchnięciu znacznika v…, np.:
+#   git tag v0.8.1 && git push origin v0.8.1
+# Można też uruchomić ręcznie (Actions → Wydanie → Run workflow) i podać znacznik.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Znacznik wersji, np. v0.8.1'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Biblioteki JavaScript
+        run: |
+          mkdir -p app/src/main/assets/www/lib
+          curl -fsSL -o app/src/main/assets/www/lib/maplibre-gl.js  https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js
+          curl -fsSL -o app/src/main/assets/www/lib/maplibre-gl.css https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css
+          curl -fsSL -o app/src/main/assets/www/lib/qrcode.min.js   https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js
+      - name: Budowanie APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Nazwa pliku
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/NavStudi0-Android-${TAG}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rel-apk
+          path: out/*.apk
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+      - run: pip install --upgrade platformio "esptool<5"
+      - run: pio run -d firmware
+      - name: Jeden plik do wgrania z przeglądarki
+        run: |
+          B=firmware/.pio/build/xiao_s3
+          APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          mkdir -p out
+          esptool.py --chip esp32s3 merge_bin -o out/navstudi0-rid.bin \
+            --flash_mode keep --flash_freq keep --flash_size keep \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$APP0" 0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rel-firmware
+          path: out/navstudi0-rid.bin
+
+  pc:
+    needs: firmware
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: rel-firmware
+          path: desktop/firmware
+      - name: Biblioteki JavaScript (działa offline od pierwszego uruchomienia)
+        run: |
+          mkdir -p desktop/lib
+          curl -fsSL -o desktop/lib/maplibre-gl.js  https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js
+          curl -fsSL -o desktop/lib/maplibre-gl.css https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css
+          curl -fsSL -o desktop/lib/qrcode.min.js   https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js
+      - name: NavStudi0.exe (Windows, bez instalowania Pythona)
+        run: |
+          pip install pyinstaller
+          pyinstaller --onefile --console --name NavStudi0 --distpath dist desktop/server.py
+      - name: Paczka PC
+        run: |
+          D="NavStudi0-PC-${TAG}"
+          mkdir -p "pkg/$D"
+          cp dist/NavStudi0.exe "pkg/$D/"
+          cp -r desktop/lib desktop/firmware "pkg/$D/"
+          cp desktop/app.js desktop/app.css desktop/index.html desktop/pilot.html desktop/flash.html \
+             desktop/server.py desktop/start.bat desktop/start.command desktop/README.md "pkg/$D/"
+          cat > "pkg/$D/CZYTAJ.txt" <<'TXT'
+          NavStudi0 – wersja na komputer
+
+          Windows:      uruchom NavStudi0.exe (Python nie jest potrzebny).
+          macOS/Linux:  start.command albo: python3 server.py (wymaga Pythona 3).
+
+          Aplikacja otworzy się w przeglądarce pod adresem http://localhost:8765
+          Zamknięcie czarnego okna konsoli zatrzymuje aplikację.
+          Mapy zapisują się w folderze cache obok programu – trzymaj folder w jednym miejscu.
+          Firmware odbiornika Remote ID: w aplikacji Radar → Wgraj firmware do odbiornika (Chrome/Edge).
+          TXT
+          sed -i 's/^          //' "pkg/$D/CZYTAJ.txt"
+          cd pkg && 7z a -tzip "../NavStudi0-PC-${TAG}.zip" "$D" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rel-pc
+          path: NavStudi0-PC-*.zip
+
+  release:
+    needs: [apk, pc]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: rel
+          pattern: rel-*
+          merge-multiple: true
+      - name: Opis wydania
+        run: |
+          cat > notes.md <<EOF
+          ## Pliki do pobrania
+
+          - **NavStudi0-Android-${TAG}.apk** – tablet / telefon z Androidem (8.0 lub nowszy). Instalacja i aktualizacja: README → „Android”.
+          - **NavStudi0-PC-${TAG}.zip** – komputer. Windows: rozpakuj i uruchom \`NavStudi0.exe\`. macOS/Linux: \`start.command\` albo \`python3 server.py\`.
+          - **navstudi0-rid.bin** – firmware odbiornika Remote ID (jest też w paczce PC; wgrywanie z aplikacji: Radar → Wgraj firmware).
+
+          Instrukcja pobierania i pierwszego uruchomienia: plik README w repozytorium.
+          EOF
+          sed -i 's/^          //' notes.md
+      - name: Wydanie na GitHubie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" rel/* --clobber
+          else
+            gh release create "$TAG" rel/* --title "NavStudi0 $TAG" --notes-file notes.md --target "$GITHUB_SHA"
+          fi

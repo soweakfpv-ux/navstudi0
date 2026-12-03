@@ -1,4 +1,4 @@
-# NavStudi0 – prototyp v0.8
+# NavStudi0 – wersja na komputer (v0.8.1)
 
 Mapa offline do lotów: ortofotomapa, satelita i 3D, współrzędne w różnych formatach, trasy z azymutami, rysowanie, ikony i podgląd obrazu z RC 2.
 
@@ -8,11 +8,13 @@ Skopiuj do nowego folderu `cache/` (pobrane mapy), `areas.json` (obszary lotów)
 
 ## Uruchomienie
 
-1. Zainstaluj **Python 3** (python.org; w Windows zaznacz „Add to PATH”).
-2. Windows: kliknij dwukrotnie **start.bat**. macOS / Linux: w tym folderze uruchom `python3 server.py`.
-3. Przeglądarka otworzy się sama pod adresem **http://localhost:8765**. Najlepiej działa w Chrome albo Edge.
+Gotową paczkę pobierasz z **Releases** repozytorium (plik `NavStudi0-PC-….zip`). Szczegóły w głównym README.
 
-Przy pierwszym uruchomieniu potrzebny jest internet: aplikacja pobierze wtedy biblioteki (folder `lib/`). Później startuje bez sieci.
+- **Windows:** uruchom **NavStudi0.exe** (Python nie jest potrzebny). Bez paczki, z samego kodu: zainstaluj Python 3 (python.org, zaznacz „Add to PATH”) i kliknij **start.bat**.
+- **macOS / Linux:** zainstaluj Python 3, potem **start.command** (macOS) albo `python3 server.py`.
+- Przeglądarka otworzy się sama pod adresem **http://localhost:8765**. Najlepiej działa w Chrome albo Edge.
+
+Paczka z Releases ma już biblioteki (folder `lib/`). Uruchomiona z samego kodu pobierze je przy pierwszym starcie, więc potrzebny jest wtedy internet.
 
 ## Mapy offline – pobieranie automatyczne
 
