@@ -12,6 +12,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.file.Files;
@@ -51,7 +52,7 @@ public final class Tiles {
 
     public static final class Result {
         public final byte[] data;
-        public final String status;   // cache / net / neterr / fail
+        public final String status;   // cache / net / neterr / slow / fail
         Result(byte[] d, String s) { data = d; status = s; }
     }
 
@@ -181,12 +182,12 @@ public final class Tiles {
         }
         if (!allowNetwork) return new Result(null, "fail");
         if ("topo".equals(src) && topoCfg == null) maybeDiscoverTopo();
-        boolean reachable = false;
+        boolean reachable = false, slow = false;
         for (Object[] u : urls(src, z, x, y)) {
             String url = (String) u[0];
             if (url == null || (bulk && !(Boolean) u[1])) continue;
             try {
-                byte[] d = httpGet(url, 20000);
+                byte[] d = httpGet(url, timeoutMs);
                 reachable = true;
                 if (isImage(d)) {
                     try { writeAtomic(f, d); } catch (IOException ignored) { }
@@ -194,11 +195,29 @@ public final class Tiles {
                 }
             } catch (HttpError e) {
                 reachable = true;
+            } catch (SocketTimeoutException e) {
+                slow = true;                // łącze jest, ale wolne (np. hotspot)
             } catch (IOException e) {
-                // brak połączenia, timeout, DNS
+                // brak połączenia, DNS
             }
         }
-        return new Result(null, reachable ? "fail" : "neterr");
+        return new Result(null, reachable ? "fail" : slow ? "slow" : "neterr");
+    }
+
+    /** Czas oczekiwania na kafelek (ms); na wolnym łączu Downloader podnosi go do 45 s. */
+    public static volatile int timeoutMs = 20000;
+
+    static final String[] PROBE_URLS = {"https://connectivitycheck.gstatic.com/generate_204",
+            "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/0/0/0.png"};
+
+    /** Czy jest jakikolwiek internet? Odróżnia brak sieci od wolnego łącza albo kłopotów jednego serwera map. */
+    public static boolean probeOnline() {
+        for (String u : PROBE_URLS) {
+            try { httpGet(u, 8000); return true; }
+            catch (HttpError e) { return true; }
+            catch (IOException ignored) { }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ mapa topograficzna

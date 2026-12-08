@@ -10,8 +10,8 @@ android {
         applicationId 'pl.navstudi0'
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName '0.8.1'
+        versionCode 10
+        versionName '0.8.2'
     }
 
     // Stały klucz podpisu – dzięki niemu kolejne wersje instalują się jako aktualizacja (bez utraty danych).

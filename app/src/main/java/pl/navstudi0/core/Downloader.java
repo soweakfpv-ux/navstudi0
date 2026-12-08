@@ -56,6 +56,7 @@ public final class Downloader {
     private Job current;
     private volatile boolean auto;
     public volatile long offlineUntil = 0;
+    public volatile long slowUntil = 0;     // wolne łącze: mniejsze partie i dłuższy czas oczekiwania
     private final ExecutorService pool = Executors.newFixedThreadPool(WORKERS);
 
     public Downloader(Tiles tiles, Settings settings) {
@@ -98,6 +99,7 @@ public final class Downloader {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("auto", auto);
             m.put("offline", System.currentTimeMillis() < offlineUntil);
+            m.put("slow", System.currentTimeMillis() < slowUntil);
             m.put("current", current != null ? current.info() : null);
             List<Object> p = new ArrayList<>();
             for (Job j : pending) p.add(j.info());
@@ -160,8 +162,10 @@ public final class Downloader {
                 try { Thread.sleep(Math.min(wait, 2000)); } catch (InterruptedException e) { return "cancel"; }
                 continue;
             }
-            job.status = "pobieranie";
-            List<TileGeo.Tile> batch = job.tiles.subList(job.pos, Math.min(job.pos + BATCH, job.tiles.size()));
+            boolean slowMode = System.currentTimeMillis() < slowUntil;
+            Tiles.timeoutMs = slowMode ? 45000 : 20000;
+            job.status = slowMode ? "pobieranie (wolne łącze)" : "pobieranie";
+            List<TileGeo.Tile> batch = job.tiles.subList(job.pos, Math.min(job.pos + (slowMode ? 8 : BATCH), job.tiles.size()));
             List<Callable<String>> tasks = new ArrayList<>();
             for (TileGeo.Tile t : batch) tasks.add(() -> tiles.tilePath(t.src, t.z, t.x, t.y).isFile() ? "cache" : tiles.get(t.src, t.z, t.x, t.y, true, true).status);
             List<String> res = new ArrayList<>();
@@ -170,17 +174,27 @@ public final class Downloader {
                     try { res.add(f.get()); } catch (Exception e) { res.add("fail"); }
                 }
             } catch (InterruptedException e) { return "cancel"; }
-            int cache = 0, neterr = 0, fail = 0;
+            int cache = 0, neterr = 0, slow = 0, fail = 0;
             for (String r : res) {
                 if (r.equals("cache")) cache++;
                 else if (r.equals("neterr")) neterr++;
+                else if (r.equals("slow")) slow++;
                 else if (r.equals("fail")) fail++;
             }
             int attempted = res.size() - cache;
-            if (attempted > 0 && neterr == attempted && attempted >= Math.min(8, batch.size())) {
-                offlineUntil = System.currentTimeMillis() + OFFLINE_WAIT_MS;   // sieć leży – nie zaliczamy partii
-                continue;
+            if (attempted > 0 && neterr + slow == attempted && attempted >= Math.min(8, batch.size())) {
+                // nic nie przyszło: brak internetu czy tylko wolne łącze / jeden serwer?
+                if (Tiles.probeOnline()) {
+                    slowUntil = System.currentTimeMillis() + 600000;
+                    job.status = "wolne łącze – zwalniam pobieranie";
+                    try { Thread.sleep(3000); } catch (InterruptedException e) { return "cancel"; }
+                } else {
+                    offlineUntil = System.currentTimeMillis() + OFFLINE_WAIT_MS;
+                }
+                continue;   // partii nie zaliczamy – spróbujemy jeszcze raz
             }
+            if (slow * 4 > Math.max(attempted, 1)) slowUntil = System.currentTimeMillis() + 600000;
+            neterr += slow;
             job.pos += batch.size();
             job.done += batch.size();
             job.cached += cache;

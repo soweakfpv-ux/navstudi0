@@ -1542,6 +1542,7 @@ async function pollJobs() {
     const c = j.current;
     const st = $('#stJob');
     if (j.offline) st.textContent = '⚠ brak internetu – pobieranie wstrzymane';
+    else if (c && j.slow) st.textContent = `🐢 ${c.name}: ${Math.floor(c.pct)}% (wolne łącze)`;
     else if (c) st.textContent = `${JOB_ICON[c.kind] || '⬇'} ${c.name}: ${Math.floor(c.pct)}%`;
     else st.textContent = j.pending.length && !j.auto ? '⏸ pobieranie wstrzymane' : '';
     const box = $('#jBox');
@@ -1554,6 +1555,7 @@ async function pollJobs() {
       else rows.push(j.pending.length ? (j.auto ? 'Za chwilę start…' : 'Wstrzymane – włącz automatyczne pobieranie.') : 'Wszystko pobrane ✓');
       if (j.pending.length) rows.push(`<div style="margin-top:6px">W kolejce: ${j.pending.map((p) => `${esc(p.name)} (${p.total.toLocaleString('pl-PL')})`).join(', ')}</div>`);
       if (j.offline) rows.push('<div style="color:var(--danger)">Brak internetu – wznowię automatycznie.</div>');
+      else if (j.slow) rows.push('<div style="color:var(--warn, #ffb020)">Wolne łącze (np. hotspot) – pobieram mniejszymi partiami. Mapa działa, tylko pobieranie trwa dłużej.</div>');
       box.innerHTML = rows.join('');
       renderAreaList();
     }

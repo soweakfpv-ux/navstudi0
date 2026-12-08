@@ -119,7 +119,11 @@ LIBS = {
 MAX_PREFETCH_TILES = 60000
 
 
-def http_get(url, timeout=20):
+NET = {"timeout": 20}   # s; na wolnym łączu (np. hotspot) rośnie do 45
+
+
+def http_get(url, timeout=None):
+    timeout = timeout or NET["timeout"]
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
@@ -141,7 +145,7 @@ def tile_path(src, z, x, y):
 
 
 def get_tile(src, z, x, y, allow_network=True, bulk=False):
-    """Zwraca (bytes | None, status): cache / net / neterr (brak internetu) / fail.
+    """Zwraca (bytes | None, status): cache / net / neterr (brak internetu) / slow (przekroczony czas) / fail.
     bulk=True – pobieranie masowe: tylko źródła, których licencja na to pozwala."""
     path = tile_path(src, z, x, y)
     if os.path.exists(path):
@@ -149,7 +153,7 @@ def get_tile(src, z, x, y, allow_network=True, bulk=False):
             return f.read(), "cache"
     if not allow_network:
         return None, "fail"
-    reachable = False
+    reachable = slow = False
     if src == "topo" and not TOPO_CFG:
         maybe_discover_topo()
     for make_url, bulk_ok in SOURCES[src]["urls"]:
@@ -166,10 +170,32 @@ def get_tile(src, z, x, y, allow_network=True, bulk=False):
                 return data, "net"
         except urllib.error.HTTPError:
             reachable = True
-        except Exception:  # brak połączenia, timeout, DNS
+        except (socket.timeout, TimeoutError):
+            slow = True
+        except urllib.error.URLError as e:  # DNS, brak trasy, odmowa połączenia…
+            if isinstance(e.reason, (socket.timeout, TimeoutError)):
+                slow = True
+        except Exception:
             pass
-    status = "fail" if reachable else "neterr"
+    status = "fail" if reachable else ("slow" if slow else "neterr")
     return None, status
+
+
+PROBE_URLS = ("https://connectivitycheck.gstatic.com/generate_204",
+              "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/0/0/0.png")
+
+
+def probe_online():
+    """Czy jest jakikolwiek internet? Odróżnia brak sieci od wolnego łącza albo kłopotów jednego serwera map."""
+    for u in PROBE_URLS:
+        try:
+            http_get(u, timeout=8)
+            return True
+        except urllib.error.HTTPError:
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def _local(tag):
@@ -344,6 +370,7 @@ class Downloader:
         self.finished = []          # ostatnie zakończone (do podglądu)
         self.auto = load_json(SETTINGS_FILE, {}).get("auto", True)
         self.offline_until = 0
+        self.slow_until = 0         # wolne łącze: mniejsze partie i dłuższy czas oczekiwania
         threading.Thread(target=self._loop, daemon=True).start()
 
     # --- zarządzanie kolejką ---
@@ -375,6 +402,7 @@ class Downloader:
             return {
                 "auto": self.auto,
                 "offline": time.time() < self.offline_until,
+                "slow": time.time() < self.slow_until,
                 "current": self.current.info() if self.current else None,
                 "pending": [j.info() for j in self.pending],
                 "finished": self.finished[-5:],
@@ -440,18 +468,28 @@ class Downloader:
                 job.status = f"brak internetu – ponowię za {int(wait)} s"
                 time.sleep(min(wait, 2))
                 continue
-            job.status = "pobieranie"
-            batch = job.tiles[job.pos:job.pos + BATCH]
+            slow_mode = time.time() < self.slow_until
+            NET["timeout"] = 45 if slow_mode else 20
+            job.status = "pobieranie (wolne łącze)" if slow_mode else "pobieranie"
+            batch = job.tiles[job.pos:job.pos + (8 if slow_mode else BATCH)]
             results = list(pool.map(one, batch))
-            net_errors = results.count("neterr")
+            bad = results.count("neterr") + results.count("slow")
             attempted = len(results) - results.count("cache")
-            if attempted and net_errors == attempted and attempted >= min(8, len(batch)):
-                self.offline_until = time.time() + OFFLINE_WAIT  # sieć leży – nie zaliczamy partii
-                continue
+            if attempted and bad == attempted and attempted >= min(8, len(batch)):
+                # nic nie przyszło: sprawdzamy, czy to brak internetu, czy tylko wolne łącze / jeden serwer
+                if probe_online():
+                    self.slow_until = time.time() + 600
+                    job.status = "wolne łącze – zwalniam pobieranie"
+                    time.sleep(3)
+                else:
+                    self.offline_until = time.time() + OFFLINE_WAIT
+                continue  # partii nie zaliczamy – spróbujemy jeszcze raz
+            if results.count("slow") * 4 > max(attempted, 1):
+                self.slow_until = time.time() + 600
             job.pos += len(batch)
             job.done += len(batch)
             job.cached += results.count("cache")
-            job.failed += results.count("neterr") + results.count("fail")
+            job.failed += bad + results.count("fail")
         return "done"
 
 
