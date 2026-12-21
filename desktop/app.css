@@ -142,7 +142,7 @@ table.legs tr.total td { color: var(--muted); border-bottom: 0; }
 
 /* markers */
 .mk { cursor: pointer; }
-.mk-icon { position: relative; }
+/* .mk-icon: pozycję (absolute) nadaje .maplibregl-marker – nie nadpisywać, bo ikona odjeżdża od współrzędnych */
 .mk-badge { border-radius: 50%; background: rgba(12,16,21,.88); border: 2.5px solid currentColor; display: grid; place-items: center;
   box-shadow: 0 2px 6px rgba(0,0,0,.6); }
 .mk-badge svg { width: 62%; height: 62%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
