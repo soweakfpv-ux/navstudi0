@@ -37,9 +37,26 @@ public final class Tiles {
 
     public static final class Source {
         final String id, ext;
-        final int maxz;
+        final int maxz, minz;
         final boolean prefetch;
-        Source(String id, String ext, int maxz, boolean prefetch) { this.id = id; this.ext = ext; this.maxz = maxz; this.prefetch = prefetch; }
+        Source(String id, String ext, int maxz, boolean prefetch) { this(id, ext, maxz, 0, prefetch); }
+        Source(String id, String ext, int maxz, int minz, boolean prefetch) { this.id = id; this.ext = ext; this.maxz = maxz; this.minz = minz; this.prefetch = prefetch; }
+    }
+
+    /** Usługi WMS z napisami (przezroczyste PNG): id -> {url, preferowane warstwy}. */
+    static final Map<String, String[]> WMS_EP = new LinkedHashMap<>();
+    static {
+        // nazwy geograficzne (PRNG): miejscowości, części wsi, lasy, rzeki
+        WMS_EP.put("prng", new String[]{"https://mapy.geoportal.gov.pl/wss/service/PZGiK/PRNG/WMS/GeographicalNames"});
+        // Krajowa Integracja Numeracji Adresowej: ulice, place, numery
+        WMS_EP.put("kin", new String[]{"https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaNumeracjiAdresowej", "prg-ulice", "prg-place", "prg-adresy"});
+        // zapas: punkty adresowe INSPIRE
+        WMS_EP.put("inspire_ad", new String[]{"https://mapy.geoportal.gov.pl/wss/service/INSPIRE/Addresses"});
+    }
+    static final Map<String, String[]> SRC_EPS = new LinkedHashMap<>();
+    static {
+        SRC_EPS.put("lbl", new String[]{"prng"});
+        SRC_EPS.put("adr", new String[]{"kin", "inspire_ad"});
     }
 
     public static final Map<String, Source> SOURCES = new LinkedHashMap<>();
@@ -47,6 +64,9 @@ public final class Tiles {
         SOURCES.put("orto", new Source("orto", "jpg", 20, true));
         SOURCES.put("sat", new Source("sat", "jpg", 19, false));
         SOURCES.put("topo", new Source("topo", "png", 19, true));
+        SOURCES.put("lbl", new Source("lbl", "png", 19, 6, true));
+        SOURCES.put("adr", new Source("adr", "png", 20, 15, true));
+        SOURCES.put("roads", new Source("roads", "png", 19, false));
         SOURCES.put("dem", new Source("dem", "png", 15, true));
     }
 
@@ -60,12 +80,26 @@ public final class Tiles {
     final Settings settings;
     volatile Map<String, Object> topoCfg;
     private volatile long topoLastTry = 0;
+    final Map<String, Map<String, Object>> wmsCfg = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Long> wmsLastTry = new java.util.concurrent.ConcurrentHashMap<>();
 
     public Tiles(File cacheDir, Settings settings) {
         this.cacheDir = cacheDir;
         this.settings = settings;
         Object t = settings.get("topo");
         if (t instanceof Map) topoCfg = Json.obj(t);
+        Object w = settings.get("wms");
+        if (w instanceof Map) for (Map.Entry<String, Object> e : Json.obj(w).entrySet())
+            if (WMS_EP.containsKey(e.getKey()) && e.getValue() instanceof Map) wmsCfg.put(e.getKey(), Json.obj(e.getValue()));
+    }
+
+    /** Czy źródło da się pobierać masowo (znane parametry usługi)? */
+    public boolean ready(String src) {
+        if ("topo".equals(src)) return topoCfg != null;
+        String[] eps = SRC_EPS.get(src);
+        if (eps == null) return true;
+        for (String ep : eps) if (wmsCfg.containsKey(ep)) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ adresy
@@ -96,12 +130,43 @@ public final class Tiles {
                 out.add(new Object[]{topoUrl(z, x, y), true});
                 out.add(new Object[]{"https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/" + z + "/" + y + "/" + x, false});
                 break;
+            case "lbl":
+                out.add(new Object[]{wmsUrl("prng", z, x, y), true});
+                out.add(new Object[]{esriRef("World_Boundaries_and_Places", z, x, y), false});
+                break;
+            case "adr":
+                out.add(new Object[]{wmsUrl("kin", z, x, y), true});
+                out.add(new Object[]{wmsUrl("inspire_ad", z, x, y), true});
+                break;
+            case "roads":
+                out.add(new Object[]{esriRef("World_Transportation", z, x, y), false});
+                break;
             case "dem":
                 out.add(new Object[]{"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/" + z + "/" + x + "/" + y + ".png", true});
                 break;
             default:
         }
         return out;
+    }
+
+    static String esriRef(String name, int z, int x, int y) {
+        return "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/" + name + "/MapServer/tile/" + z + "/" + y + "/" + x;
+    }
+
+    String wmsUrl(String ep, int z, int x, int y) {
+        Map<String, Object> cfg = wmsCfg.get(ep);
+        if (cfg == null) return null;
+        String base = WMS_EP.get(ep)[0];
+        String crs = String.valueOf(cfg.get("crs"));
+        String bbox = "EPSG:4326".equals(crs) ? bbox4326(z, x, y) : bbox3857(z, x, y);
+        try {
+            return base + (base.contains("?") ? "&" : "?") + "SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS="
+                    + URLEncoder.encode(String.valueOf(cfg.get("layers")), "UTF-8").replace("%2C", ",")
+                    + "&STYLES=&FORMAT=" + URLEncoder.encode(String.valueOf(cfg.get("format")), "UTF-8")
+                    + "&TRANSPARENT=TRUE&CRS=" + crs + "&WIDTH=256&HEIGHT=256&BBOX=" + bbox;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     String topoUrl(int z, int x, int y) {
@@ -182,6 +247,8 @@ public final class Tiles {
         }
         if (!allowNetwork) return new Result(null, "fail");
         if ("topo".equals(src) && topoCfg == null) maybeDiscoverTopo();
+        String[] eps = SRC_EPS.get(src);
+        if (eps != null) for (String ep : eps) if (!wmsCfg.containsKey(ep)) maybeDiscoverWms(ep);
         boolean reachable = false, slow = false;
         for (Object[] u : urls(src, z, x, y)) {
             String url = (String) u[0];
@@ -251,39 +318,83 @@ public final class Tiles {
         for (int k = 0; k < nl.getLength(); k++) if (nl.item(k) instanceof Element) collect((Element) nl.item(k), names, out);
     }
 
+    /** Z GetCapabilities WMS: {layers, crs, format} albo null. prefer – warstwy do użycia, jeśli serwer je ma. */
+    static Map<String, Object> parseCaps(byte[] xml, List<String> prefer) throws Exception {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        f.setNamespaceAware(false);
+        Document doc = f.newDocumentBuilder().parse(new ByteArrayInputStream(xml));
+        Element root = doc.getDocumentElement();
+        List<Element> caps = kids(root, "Capability");
+        if (caps.isEmpty()) return null;
+        List<Element> layers = kids(caps.get(0), "Layer");
+        if (layers.isEmpty()) return null;
+        Element layer = layers.get(0);
+        List<String> crsAll = new ArrayList<>();
+        collect(root, new HashSet<>(java.util.Arrays.asList("CRS", "SRS")), crsAll);
+        String crs = null;
+        for (String c : new String[]{"EPSG:3857", "EPSG:102100", "EPSG:900913", "EPSG:4326"}) if (crsAll.contains(c)) { crs = c; break; }
+        List<String> names = new ArrayList<>();
+        if (prefer != null && !prefer.isEmpty()) {
+            List<String> all = new ArrayList<>();
+            collect(layer, Collections.singleton("Name"), all);
+            for (String p : prefer) if (all.contains(p)) names.add(p);
+        }
+        if (names.isEmpty())
+            for (Element n : kids(layer, "Name")) if (!n.getTextContent().trim().isEmpty()) names.add(n.getTextContent().trim());
+        if (names.isEmpty()) {
+            for (Element sub : kids(layer, "Layer")) for (Element n : kids(sub, "Name")) if (!n.getTextContent().trim().isEmpty()) names.add(n.getTextContent().trim());
+            Collections.reverse(names);
+        }
+        List<String> formats = new ArrayList<>();
+        collect(root, Collections.singleton("Format"), formats);
+        String fmt = "image/png";
+        for (String c : new String[]{"image/png", "image/png8", "image/jpeg"}) if (formats.contains(c)) { fmt = c; break; }
+        if (names.isEmpty() || crs == null) return null;
+        Map<String, Object> cfg = new LinkedHashMap<>();
+        cfg.put("layers", String.join(",", names));
+        cfg.put("crs", crs);
+        cfg.put("format", fmt);
+        return cfg;
+    }
+
     public synchronized boolean discoverTopo(int timeoutMs) {
         try {
-            byte[] xml = httpGet(TOPO_WMS + "?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0", timeoutMs);
-            DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-            f.setNamespaceAware(false);
-            Document doc = f.newDocumentBuilder().parse(new ByteArrayInputStream(xml));
-            Element root = doc.getDocumentElement();
-            List<Element> caps = kids(root, "Capability");
-            if (caps.isEmpty()) return false;
-            List<Element> layers = kids(caps.get(0), "Layer");
-            if (layers.isEmpty()) return false;
-            Element layer = layers.get(0);
-            List<String> crsAll = new ArrayList<>();
-            collect(root, new HashSet<>(java.util.Arrays.asList("CRS", "SRS")), crsAll);
-            String crs = null;
-            for (String c : new String[]{"EPSG:3857", "EPSG:102100", "EPSG:900913", "EPSG:4326"}) if (crsAll.contains(c)) { crs = c; break; }
-            List<String> names = new ArrayList<>();
-            for (Element n : kids(layer, "Name")) if (!n.getTextContent().trim().isEmpty()) names.add(n.getTextContent().trim());
-            if (names.isEmpty()) {
-                for (Element sub : kids(layer, "Layer")) for (Element n : kids(sub, "Name")) if (!n.getTextContent().trim().isEmpty()) names.add(n.getTextContent().trim());
-                Collections.reverse(names);
-            }
-            List<String> formats = new ArrayList<>();
-            collect(root, Collections.singleton("Format"), formats);
-            String fmt = "image/png";
-            for (String c : new String[]{"image/png", "image/png8", "image/jpeg"}) if (formats.contains(c)) { fmt = c; break; }
-            if (names.isEmpty() || crs == null) return false;
-            Map<String, Object> cfg = new LinkedHashMap<>();
-            cfg.put("layers", String.join(",", names));
-            cfg.put("crs", crs);
-            cfg.put("format", fmt);
+            Map<String, Object> cfg = parseCaps(httpGet(TOPO_WMS + "?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0", timeoutMs), null);
+            if (cfg == null) return false;
             topoCfg = cfg;
             settings.put("topo", cfg);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ napisy (WMS)
+    void maybeDiscoverWms(String ep) {
+        long now = System.currentTimeMillis();
+        Long last = wmsLastTry.get(ep);
+        if (last == null || now - last > 60000) {
+            wmsLastTry.put(ep, now);
+            discoverWms(ep, 10000);
+        }
+    }
+
+    public boolean discoverWms(String ep, int timeoutMs) {
+        String[] def = WMS_EP.get(ep);
+        if (def == null) return false;
+        try {
+            List<String> prefer = new ArrayList<>(java.util.Arrays.asList(def).subList(1, def.length));
+            String url = def[0] + (def[0].contains("?") ? "&" : "?") + "SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+            Map<String, Object> cfg = parseCaps(httpGet(url, timeoutMs), prefer);
+            if (cfg == null) return false;
+            if ("image/jpeg".equals(cfg.get("format"))) cfg.put("format", "image/png");   // napisy muszą być przezroczyste
+            wmsCfg.put(ep, cfg);
+            synchronized (settings) {
+                Object w = settings.get("wms");
+                Map<String, Object> all = w instanceof Map ? new LinkedHashMap<>(Json.obj(w)) : new LinkedHashMap<>();
+                all.put(ep, cfg);
+                settings.put("wms", all);
+            }
             return true;
         } catch (Exception e) {
             return false;

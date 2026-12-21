@@ -76,6 +76,37 @@ def topo_url(z, x, y):
             f"&WIDTH=256&HEIGHT=256&BBOX={bbox}")
 
 
+# Warstwy napisów (przezroczyste PNG nakładane na ortofotomapę / satelitę) – usługi WMS GUGiK.
+# Nazwy warstw, układ i format odczytywane z GetCapabilities i zapamiętywane w settings.json ("wms").
+WMS_EP = {
+    # Państwowy Rejestr Nazw Geograficznych: miejscowości, części wsi, lasy, rzeki, wzniesienia
+    "prng": {"url": "https://mapy.geoportal.gov.pl/wss/service/PZGiK/PRNG/WMS/GeographicalNames", "prefer": None},
+    # Krajowa Integracja Numeracji Adresowej: ulice, place, numery porządkowe
+    "kin": {"url": "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaNumeracjiAdresowej",
+            "prefer": ["prg-ulice", "prg-place", "prg-adresy"]},
+    # zapas: punkty adresowe INSPIRE
+    "inspire_ad": {"url": "https://mapy.geoportal.gov.pl/wss/service/INSPIRE/Addresses", "prefer": None},
+}
+WMS_CFG = {}             # id -> {"layers", "crs", "format"}
+_wms_last_try = {}
+SRC_EPS = {"lbl": ["prng"], "adr": ["kin", "inspire_ad"]}
+
+
+def wms_url(ep, z, x, y):
+    cfg = WMS_CFG.get(ep)
+    if not cfg:
+        return None
+    bbox = bbox4326_wms13(z, x, y) if cfg["crs"] == "EPSG:4326" else bbox3857(z, x, y)
+    sep = "&" if "?" in WMS_EP[ep]["url"] else "?"
+    return (f"{WMS_EP[ep]['url']}{sep}SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS={quote(cfg['layers'], safe=',')}"
+            f"&STYLES=&FORMAT={quote(cfg['format'])}&TRANSPARENT=TRUE&CRS={cfg['crs']}"
+            f"&WIDTH=256&HEIGHT=256&BBOX={bbox}")
+
+
+def esri_ref(name):
+    return lambda z, x, y: f"https://server.arcgisonline.com/ArcGIS/rest/services/Reference/{name}/MapServer/tile/{z}/{y}/{x}"
+
+
 # każde źródło: lista (funkcja URL, czy wolno używać przy pobieraniu masowym)
 SOURCES = {
     # Ortofotomapa GUGiK – najpierw wysoka rozdzielczość, w razie błędu standardowa
@@ -101,6 +132,21 @@ SOURCES = {
             (lambda z, x, y:
              f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", False),
         ],
+    },
+    # Napisy: nazwy geograficzne (GUGiK PRNG); zapasowo Esri – tylko podczas oglądania
+    "lbl": {
+        "ext": "png", "maxz": 19, "minz": 6, "prefetch": True,
+        "urls": [(lambda z, x, y: wms_url("prng", z, x, y), True), (esri_ref("World_Boundaries_and_Places"), False)],
+    },
+    # Napisy: ulice i numery domów (GUGiK) – od przybliżenia 15
+    "adr": {
+        "ext": "png", "maxz": 20, "minz": 15, "prefetch": True,
+        "urls": [(lambda z, x, y: wms_url("kin", z, x, y), True), (lambda z, x, y: wms_url("inspire_ad", z, x, y), True)],
+    },
+    # Drogi z opisami (Esri) – licencja: tylko to, co oglądasz
+    "roads": {
+        "ext": "png", "maxz": 19, "prefetch": False,
+        "urls": [(esri_ref("World_Transportation"), False)],
     },
     # Model wysokości (Terrarium, AWS Open Data) – do widoku 3D i wysokości terenu
     "dem": {
@@ -156,6 +202,9 @@ def get_tile(src, z, x, y, allow_network=True, bulk=False):
     reachable = slow = False
     if src == "topo" and not TOPO_CFG:
         maybe_discover_topo()
+    for ep in SRC_EPS.get(src, ()):
+        if ep not in WMS_CFG:
+            maybe_discover_wms(ep)
     for make_url, bulk_ok in SOURCES[src]["urls"]:
         if bulk and not bulk_ok:
             continue
@@ -202,34 +251,86 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
-def discover_topo(timeout=15):
-    """Odczytuje z GetCapabilities nazwy warstw, układ i format mapy topograficznej."""
-    global TOPO_CFG
-    try:
-        root = ET.fromstring(http_get(TOPO_WMS + "?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0", timeout))
-    except Exception as e:
-        print(f"  ! mapa topograficzna: brak dostępu do GetCapabilities ({e})")
-        return False
+def parse_caps(xml, prefer=None):
+    """Z GetCapabilities WMS: {"layers", "crs", "format"} albo None.
+    prefer – lista nazw warstw, których użyć, jeśli serwer je ma (w tej kolejności, od spodu)."""
+    root = ET.fromstring(xml)
     kids = lambda el, name: [c for c in el if _local(c.tag) == name]
     cap = next(iter(kids(root, "Capability")), None)
     layer = next(iter(kids(cap, "Layer")), None) if cap is not None else None
     if layer is None:
-        return False
+        return None
     crs_all = {(c.text or "").strip() for c in root.iter() if _local(c.tag) in ("CRS", "SRS")}
     crs = next((c for c in ("EPSG:3857", "EPSG:102100", "EPSG:900913", "EPSG:4326") if c in crs_all), None)
-    names = [n.text.strip() for n in kids(layer, "Name") if n.text]
+    names = []
+    if prefer:
+        all_names = {(n.text or "").strip() for n in layer.iter() if _local(n.tag) == "Name"}
+        names = [n for n in prefer if n in all_names]
+    if not names:
+        names = [n.text.strip() for n in kids(layer, "Name") if n.text]
     if not names:  # korzeń bez nazwy – bierzemy grupy pierwszego poziomu (od spodu do góry)
         names = [n.text.strip() for sub in kids(layer, "Layer") for n in kids(sub, "Name") if n.text][::-1]
     formats = [(f.text or "").strip() for f in root.iter() if _local(f.tag) == "Format"]
     fmt = next((f for f in ("image/png", "image/png8", "image/jpeg") if f in formats), "image/png")
     if not names or not crs:
+        return None
+    return {"layers": ",".join(names), "crs": crs, "format": fmt}
+
+
+def discover_topo(timeout=15):
+    """Odczytuje z GetCapabilities nazwy warstw, układ i format mapy topograficznej."""
+    global TOPO_CFG
+    try:
+        cfg = parse_caps(http_get(TOPO_WMS + "?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0", timeout))
+    except Exception as e:
+        print(f"  ! mapa topograficzna: brak dostępu do GetCapabilities ({e})")
+        return False
+    if not cfg:
         print("  ! mapa topograficzna: nie rozpoznano warstw / układu")
         return False
-    TOPO_CFG = {"layers": ",".join(names), "crs": crs, "format": fmt}
+    TOPO_CFG = cfg
     s = load_json(SETTINGS_FILE, {})
     s["topo"] = TOPO_CFG
     save_json(SETTINGS_FILE, s)
-    print(f"  mapa topograficzna: {len(names)} warstw, {crs}")
+    print(f"  mapa topograficzna: {len(cfg['layers'].split(','))} warstw, {cfg['crs']}")
+    return True
+
+
+def discover_wms(ep, timeout=15):
+    """Odczytuje parametry jednej z usług napisów (WMS_EP)."""
+    url = WMS_EP[ep]["url"]
+    sep = "&" if "?" in url else "?"
+    try:
+        cfg = parse_caps(http_get(url + sep + "SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0", timeout),
+                         WMS_EP[ep]["prefer"])
+    except Exception as e:
+        print(f"  ! napisy ({ep}): brak dostępu do GetCapabilities ({e})")
+        return False
+    if not cfg:
+        print(f"  ! napisy ({ep}): nie rozpoznano warstw / układu")
+        return False
+    if cfg["format"] == "image/jpeg":   # napisy muszą mieć przezroczystość
+        cfg["format"] = "image/png"
+    WMS_CFG[ep] = cfg
+    s = load_json(SETTINGS_FILE, {})
+    s.setdefault("wms", {})[ep] = cfg
+    save_json(SETTINGS_FILE, s)
+    print(f"  napisy ({ep}): {cfg['layers']} · {cfg['crs']}")
+    return True
+
+
+def maybe_discover_wms(ep):
+    if time.time() - _wms_last_try.get(ep, 0) > 60:
+        _wms_last_try[ep] = time.time()
+        discover_wms(ep, timeout=10)
+
+
+def src_ready(src):
+    """Czy źródło da się pobierać masowo (zna parametry usługi)?"""
+    if src == "topo":
+        return bool(TOPO_CFG)
+    if src in SRC_EPS:
+        return any(ep in WMS_CFG for ep in SRC_EPS[src])
     return True
 
 
@@ -314,7 +415,7 @@ def tile_in_poland(z, x, y):
 def tiles_for(bbox, zmin, zmax, src, flt=None):
     w, s, e, n = bbox
     out = []
-    for z in range(zmin, min(zmax, SOURCES[src]["maxz"]) + 1):
+    for z in range(max(zmin, SOURCES[src].get("minz", 0)), min(zmax, SOURCES[src]["maxz"]) + 1):
         x0, x1 = lon2x(w, z), lon2x(e, z)
         y0, y1 = lat2y(n, z), lat2y(s, z)
         for x in range(x0, x1 + 1):
@@ -518,6 +619,10 @@ def area_tiles(area):
     tiles = tiles_for(area["bbox"], 10, zmax, "orto") + tiles_for(area["bbox"], 10, min(zmax, 15), "dem")
     if TOPO_CFG:
         tiles += tiles_for(area["bbox"], 10, min(zmax, 18), "topo")
+    if src_ready("lbl"):
+        tiles += tiles_for(area["bbox"], 10, min(zmax, 18), "lbl")
+    if src_ready("adr"):
+        tiles += tiles_for(area["bbox"], 15, min(zmax, 19), "adr")
     return tiles
 
 
@@ -541,6 +646,8 @@ def base_job():
              tiles_for(POLAND_BBOX, 6, BASE_DEM_MAXZ, "dem", tile_in_poland))
     if TOPO_CFG:
         tiles += tiles_for(POLAND_BBOX, 6, BASE_TOPO_MAXZ, "topo", tile_in_poland)
+    if src_ready("lbl"):
+        tiles += tiles_for(POLAND_BBOX, 6, BASE_TOPO_MAXZ, "lbl", tile_in_poland)
     return Job("base", "base", "Cała Polska – podkład", tiles)
 
 
@@ -549,6 +656,10 @@ def view_job(lat, lon):
     tiles = tiles_for(bbox, 12, VIEW_ORTO_MAXZ, "orto") + tiles_for(bbox, 10, VIEW_DEM_MAXZ, "dem")
     if TOPO_CFG:
         tiles += tiles_for(bbox, 12, VIEW_ORTO_MAXZ, "topo")
+    if src_ready("lbl"):
+        tiles += tiles_for(bbox, 12, VIEW_ORTO_MAXZ, "lbl")
+    if src_ready("adr"):
+        tiles += tiles_for(bbox, 15, VIEW_ORTO_MAXZ, "adr")
     return Job("view", "view", "Okolica ostatniego widoku", tiles)
 
 
@@ -1008,7 +1119,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/prefetch":  # ręczne pobranie bieżącego widoku
             bbox = [float(v) for v in body["bbox"]]
             zmin, zmax = int(body["zmin"]), int(body["zmax"])
-            srcs = [s for s in body.get("sources", []) if s in SOURCES and SOURCES[s]["prefetch"]]
+            srcs = [s for s in body.get("sources", []) if s in SOURCES and SOURCES[s]["prefetch"] and src_ready(s)]
             tiles = []
             for s in srcs:
                 tiles += tiles_for(bbox, zmin, zmax, s)
@@ -1083,11 +1194,15 @@ def main():
     shutil.rmtree(os.path.join(CACHE, "osm"), ignore_errors=True)
 
     TOPO_CFG = load_json(SETTINGS_FILE, {}).get("topo")
+    WMS_CFG.update({k: v for k, v in (load_json(SETTINGS_FILE, {}).get("wms") or {}).items() if k in WMS_EP and v})
     DL = Downloader()
 
     def start_jobs():
         if not TOPO_CFG:
             discover_topo()
+        for ep in WMS_EP:
+            if ep not in WMS_CFG:
+                discover_wms(ep)
         # automatyczne pobieranie: obszary lotów i podkład całej Polski
         for area in load_json(AREAS_FILE, []):
             DL.enqueue(area_job(area))

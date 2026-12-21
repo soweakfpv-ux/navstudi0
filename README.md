@@ -60,6 +60,19 @@ W sekcji **Assets** najnowszej wersji są trzy pliki:
 
 Pełna instrukcja nawigatora (zasady nawigacji, narzędzia, scenariusze): dokument „NavStudi0 – instrukcja nawigatora”.
 
+## Napisy i profile dronów (od v0.9)
+
+- **Napisy (klawisz H):** nazwy miejscowości, ulice i numery domów (od przybliżenia 15) na ortofotomapie i satelicie. Dane GUGiK pobierają się w tle razem z mapą, więc działają offline. Co pokazywać ustawisz w ⚙ Ustawienia → Napisy na mapie.
+- **Profile dronów:** Kamera → Dron → **Profile…**. Są wbudowane profile (Air 3, Air 3S, Mavic 3T, Matrice 4T). Własny profil wpisujesz albo wklejasz jako tekst, np.:
+
+  ```
+  DJI Mini 4 Pro
+  Szeroka: 82°
+  Tele: 70 mm
+  ```
+
+  Wartość to kąt widzenia po przekątnej (°) albo ogniskowa ekwiwalentna (mm). Przycisk **Kopiuj** daje ten sam tekst do wysłania komuś z zespołu. Profil zapisuje się też w pliku misji. Pojedynczą wartość można wpisać bez profilu: Kamera → **Inny…**.
+
 ## Ekran pilota na telefonie
 
 Telefon pilota i tablet albo laptop muszą być w jednej sieci Wi-Fi. Internet nie jest potrzebny. Najprościej: telefon pilota włącza hotspot, a tablet albo laptop się do niego łączy. W aplikacji: **Pilot** → wybierz trasę → na telefonie otwórz pokazany adres albo zeskanuj kod QR.
@@ -79,7 +92,7 @@ Obudowa do druku 3D (60 × 38 × 22 mm, gniazdo SMA na antenę, gniazdo statywow
 
 ## Klawiatura
 
-Z klawiaturą (PC albo Book Cover na tablecie) działają skróty: V, C, I, R, N, B, A, Q, L, P, F, O, X, J, D, G, K, T, 1/2/3, [ ], na PC także W / S (podgląd wideo). Pełna lista: ⚙ Ustawienia albo instrukcja.
+Z klawiaturą (PC albo Book Cover na tablecie) działają skróty: V, C, I, R, N, B, A, Q, L, P, F, O, X, J, D, G, H, K, T, 1/2/3, [ ], na PC także W / S (podgląd wideo). Pełna lista: ⚙ Ustawienia albo instrukcja.
 
 ---
 
@@ -100,10 +113,10 @@ Z klawiaturą (PC albo Book Cover na tablecie) działają skróty: V, C, I, R, N
 2. Skopiuj zmienione pliki webowe z `desktop/` do `app/src/main/assets/www/`.
 3. Wypchnij zmiany i znacznik wersji:
    ```
-   git tag v0.8.3
-   git push origin main v0.8.3
+   git tag v0.9.0
+   git push origin main v0.9.0
    ```
-   Bez gita z wiersza poleceń: **Actions → Wydanie (Android + PC) → Run workflow** i wpisz znacznik, np. `v0.8.3`.
+   Bez gita z wiersza poleceń: **Actions → Wydanie (Android + PC) → Run workflow** i wpisz znacznik, np. `v0.9.0`.
 4. Workflow **Wydanie (Android + PC)** zbuduje APK, `NavStudi0.exe` z paczką PC i firmware, a potem utworzy wydanie w **Releases**. Trwa to ok. 10 minut.
 
 Pliki z zakładki Actions (artefakty) służą do testów i znikają po 30–60 dniach. Wydania w Releases zostają na stałe.

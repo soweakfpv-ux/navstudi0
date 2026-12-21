@@ -69,6 +69,10 @@ const DEFAULT_SETTINGS = {
   theme: 'normal',      // normal | night | sun
   djiMag: false,        // kursy odczytywane z DJI Fly są magnetyczne?
   relTip: true,         // podpowiedź kierunku względem drona przy kursorze
+  lblNames: true,       // napisy: nazwy miejscowości (GUGiK PRNG)
+  lblAddr: true,        // napisy: ulice i numery domów (GUGiK)
+  lblRoads: false,      // napisy: drogi z opisami (Esri, tylko online)
+  lblOnTopo: false,     // napisy także na mapie topograficznej
 };
 const settings = Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
@@ -414,6 +418,7 @@ const state = {
   draft: null,          // { kind, coords:[[lng,lat]], cursor }
   history: [],
   base: ((b) => (b === 'osm' ? 'topo' : b))(store.get('base', 'orto')),
+  labels: store.get('labels', false),
   is3d: store.get('is3d', false),
   fmt: store.get('fmt', 'dd'),
 };
@@ -451,6 +456,12 @@ const BASES = {
   sat: { tiles: ['/tiles/sat/{z}/{x}/{y}'], maxzoom: 19, attribution: 'Zdjęcia © Esri, Maxar, Earthstar Geographics' },
   topo: { tiles: ['/tiles/topo/{z}/{x}/{y}'], maxzoom: 19, attribution: 'Mapa topograficzna © GUGiK (BDOT10k, BDOO)' },
 };
+/* napisy nakładane na zdjęcia (przezroczyste kafelki) */
+const LABELS = {
+  roads: { tiles: ['/tiles/roads/{z}/{x}/{y}'], minzoom: 6, maxzoom: 19, key: 'lblRoads', attribution: 'Drogi © Esri' },
+  lbl: { tiles: ['/tiles/lbl/{z}/{x}/{y}'], minzoom: 6, maxzoom: 19, key: 'lblNames', attribution: 'Nazwy: PRNG © GUGiK' },
+  adr: { tiles: ['/tiles/adr/{z}/{x}/{y}'], minzoom: 15, maxzoom: 20, key: 'lblAddr', attribution: 'Ulice i adresy © GUGiK (PRG)' },
+};
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 const view = store.get('view', { center: [19.4, 52.1], zoom: 6, bearing: 0, pitch: 0 });
 
@@ -459,6 +470,8 @@ const style = {
   sources: {
     ...Object.fromEntries(Object.entries(BASES).map(([k, b]) => [`base-${k}`,
       { type: 'raster', tiles: b.tiles, tileSize: 256, maxzoom: b.maxzoom, attribution: b.attribution }])),
+    ...Object.fromEntries(Object.entries(LABELS).map(([k, l]) => [`lbl-${k}`,
+      { type: 'raster', tiles: l.tiles, tileSize: 256, minzoom: l.minzoom, maxzoom: l.maxzoom, attribution: l.attribution }])),
     dem: { type: 'raster-dem', tiles: ['/tiles/dem/{z}/{x}/{y}'], tileSize: 256, maxzoom: 15, encoding: 'terrarium',
       attribution: 'Teren: Terrain Tiles (AWS Open Data)' },
     draw: { type: 'geojson', data: EMPTY_FC },
@@ -472,6 +485,8 @@ const style = {
     { id: 'bg', type: 'background', paint: { 'background-color': '#0b0f14' } },
     ...Object.keys(BASES).map((k) => ({ id: `base-${k}`, type: 'raster', source: `base-${k}`,
       layout: { visibility: k === state.base ? 'visible' : 'none' } })),
+    ...Object.entries(LABELS).map(([k, l]) => ({ id: `lbl-${k}`, type: 'raster', source: `lbl-${k}`, minzoom: l.minzoom,
+      layout: { visibility: 'none' } })),
     { id: 'areas-fill', type: 'fill', source: 'areas',
       paint: { 'fill-color': '#4cd98a', 'fill-opacity': ['case', ['==', ['get', 'pending'], true], 0.12, 0.04] } },
     { id: 'areas-line', type: 'line', source: 'areas',
@@ -528,6 +543,22 @@ function setBase(id) {
   store.set('base', id);
   for (const k of Object.keys(BASES)) map.setLayoutProperty(`base-${k}`, 'visibility', k === id ? 'visible' : 'none');
   $$('#baseSeg button').forEach((b) => b.classList.toggle('on', b.dataset.base === id));
+  applyLabels();
+}
+/* napisy (H): nazwy miejscowości, ulice i numery domów, drogi */
+function applyLabels() {
+  const show = state.labels && (state.base !== 'topo' || settings.lblOnTopo);
+  for (const [k, l] of Object.entries(LABELS)) {
+    try { map.setLayoutProperty(`lbl-${k}`, 'visibility', show && settings[l.key] ? 'visible' : 'none'); } catch { /* styl się ładuje */ }
+  }
+  const b = $('#btnLabels');
+  if (b) { b.classList.toggle('on', !!state.labels); b.classList.toggle('dim', !!state.labels && !show); }
+}
+function setLabels(on) {
+  state.labels = on;
+  store.set('labels', on);
+  applyLabels();
+  if (on && state.base === 'topo' && !settings.lblOnTopo) toast('Mapa topograficzna ma własne napisy – nakładka działa na Orto i Satelicie (zmienisz w Ustawieniach)');
 }
 function set3D(on, animate = true) {
   state.is3d = on;
@@ -1036,7 +1067,8 @@ const AREA_ZOOMS = [[17, '~0,7 m/px'], [18, '~0,4 m/px'], [19, '~0,2 m/px (maks.
 function areaEstimate(b, zmax) {
   const orto = tileCount(areaBounds(b), 10, zmax, 20), dem = tileCount(areaBounds(b), 10, Math.min(zmax, 15), 15);
   const topo = tileCount(areaBounds(b), 10, Math.min(zmax, 18), 19);
-  return { n: orto + dem + topo, mb: orto * 0.025 + dem * 0.05 + topo * 0.02 };
+  const lbl = topo, adr = zmax >= 15 ? tileCount(areaBounds(b), 15, Math.min(zmax, 19), 20) : 0;
+  return { n: orto + dem + topo + lbl + adr, mb: orto * 0.025 + dem * 0.05 + topo * 0.02 + (lbl + adr) * 0.004 };
 }
 const fmtMB = (mb) => (mb < 1024 ? `${Math.max(1, Math.round(mb))} MB` : `${(mb / 1024).toFixed(1)} GB`);
 
@@ -1298,11 +1330,12 @@ const PANELS = {
         <div class="row"><label><input type="checkbox" id="pOrto" checked> Ortofotomapa (GUGiK)</label></div>
         <div class="row"><label><input type="checkbox" id="pTopo" checked> Mapa topograficzna (GUGiK)</label></div>
         <div class="row"><label><input type="checkbox" id="pDem" checked> Teren 3D i wysokości</label></div>
+        <div class="row"><label><input type="checkbox" id="pLbl" checked> Napisy: nazwy, ulice, numery domów</label></div>
         <div class="stats" id="pEst"></div>
         <div class="btns"><button class="btn" id="pStart">Pobierz widok</button></div>
         <h3>Zapisane na dysku</h3>
         <div class="stats" id="pStats">…</div>
-        <div class="note" style="margin-top:12px">Automatycznie pobiera się: podkład całej Polski (ortofoto ~12 m/px, mapa topograficzna, teren 3D), Twoje obszary lotów oraz ok. 5 km wokół miejsca, które ostatnio oglądałeś. Zdjęcia satelitarne (Esri) zapisują się tylko podczas oglądania – licencja zabrania masowego pobierania.</div>`;
+        <div class="note" style="margin-top:12px">Automatycznie pobiera się: podkład całej Polski (ortofoto ~12 m/px, mapa topograficzna, nazwy miejscowości, teren 3D), Twoje obszary lotów (z ulicami i numerami domów) oraz ok. 5 km wokół miejsca, które ostatnio oglądałeś. Zdjęcia satelitarne (Esri) zapisują się tylko podczas oglądania – licencja zabrania masowego pobierania.</div>`;
       body.innerHTML = html;
 
       if (na) {
@@ -1314,7 +1347,7 @@ const PANELS = {
       }
       $('#jAuto', body).onchange = (e) => fetch('/api/auto', { method: 'POST', body: JSON.stringify({ enabled: e.target.checked }) }).then(pollJobs);
       $('#aNew', body).onclick = () => { setTool('area'); toast('Przeciągnij prostokąt na mapie'); };
-      ['pzMin', 'pzMax', 'pOrto', 'pTopo', 'pDem'].forEach((id) => $('#' + id, body).addEventListener('change', updatePrefetchEstimate));
+      ['pzMin', 'pzMax', 'pOrto', 'pTopo', 'pDem', 'pLbl'].forEach((id) => $('#' + id, body).addEventListener('change', updatePrefetchEstimate));
       $('#pStart', body).onclick = startPrefetch;
       renderAreaList();
       updatePrefetchEstimate();
@@ -1373,6 +1406,11 @@ const PANELS = {
         <h3>Nawigacja</h3>
         <div class="row"><label>Kursy z DJI Fly są</label><select id="sDjiMag"><option value="0">geograficzne</option><option value="1">magnetyczne</option></select></div>
         <div class="row"><label><input type="checkbox" id="sRelTip"> Kierunek od drona przy kursorze (godzina, w lewo/w prawo)</label></div>
+        <h3>Napisy na mapie (H)</h3>
+        <div class="row"><label><input type="checkbox" id="sLblNames"> Nazwy miejscowości, części wsi, lasów, rzek (GUGiK)</label></div>
+        <div class="row"><label><input type="checkbox" id="sLblAddr"> Ulice i numery domów – od przybliżenia 15 (GUGiK)</label></div>
+        <div class="row"><label><input type="checkbox" id="sLblRoads"> Drogi z numerami (Esri – tylko obejrzane miejsca, bez pobierania w tle)</label></div>
+        <div class="row"><label><input type="checkbox" id="sLblTopo"> Także na mapie topograficznej</label></div>
         <h3>Wyświetlanie</h3>
         <div class="row"><label>Tryb</label><select id="sTheme"><option value="normal">normalny</option><option value="night">nocny (czerwony)</option><option value="sun">słoneczny (wysoki kontrast)</option></select></div>
         <h3>Kompas</h3>
@@ -1383,7 +1421,7 @@ const PANELS = {
         <div class="stats" style="line-height:1.7">
           V zaznacz · C współrzędne · I ikona · R trasa · N namiar · B wcięcie wstecz · L linia · P obszar · F odręcznie · O obszar offline · X usuń<br>
           A kamera · Q przeszukiwanie · J wpis do dziennika · D radar · [ ] odcinek pilota · G siatka MGRS · 
-          1/2/3 podkład · T 3D · K kompas (duży / mały / ukryty) · W okno wideo · S pół na pół<br>
+          1/2/3 podkład · H napisy · T 3D · K kompas (duży / mały / ukryty) · W okno wideo · S pół na pół<br>
           Enter koniec rysowania · Backspace cofnij punkt · Esc anuluj · Ctrl+Z cofnij<br>
           Prawy przycisk myszy = współrzędne · prawy + przeciągnięcie = obrót
         </div>`;
@@ -1402,6 +1440,10 @@ const PANELS = {
       $('#sExagV', body).textContent = settings.exag.toFixed(1) + '×';
       $('#sDjiMag', body).value = settings.djiMag ? '1' : '0';
       $('#sDjiMag', body).onchange = (e) => { settings.djiMag = e.target.value === '1'; saveSettings(); updateHud(); updateDroneArrow(); renderResect(); Compass.updateMarks(); };
+      [['sLblNames', 'lblNames'], ['sLblAddr', 'lblAddr'], ['sLblRoads', 'lblRoads'], ['sLblTopo', 'lblOnTopo']].forEach(([id, key]) => {
+        $('#' + id, body).checked = !!settings[key];
+        $('#' + id, body).onchange = (e) => { settings[key] = e.target.checked; saveSettings(); applyLabels(); };
+      });
       $('#sRelTip', body).checked = !!settings.relTip;
       $('#sRelTip', body).onchange = (e) => { settings.relTip = e.target.checked; saveSettings(); };
       bind('sTheme', 'theme', String, applyTheme);
@@ -1502,6 +1544,7 @@ function prefetchParams() {
   if ($('#pOrto').checked) sources.push('orto');
   if ($('#pTopo').checked) sources.push('topo');
   if ($('#pDem').checked) sources.push('dem');
+  if ($('#pLbl')?.checked) sources.push('lbl', 'adr');
   return { zmin, zmax, sources };
 }
 function updatePrefetchEstimate() {
@@ -1512,6 +1555,8 @@ function updatePrefetchEstimate() {
   if (sources.includes('orto')) { const c = tileCount(b, zmin, zmax, 20); n += c; mb += c * 0.025; }
   if (sources.includes('topo')) { const c = tileCount(b, zmin, zmax, 19); n += c; mb += c * 0.02; }
   if (sources.includes('dem')) { const c = tileCount(b, zmin, zmax, 15); n += c; mb += c * 0.05; }
+  if (sources.includes('lbl')) { const c = tileCount(b, zmin, zmax, 19); n += c; mb += c * 0.004; }
+  if (sources.includes('adr') && zmax >= 15) { const c = tileCount(b, Math.max(zmin, 15), zmax, 20); n += c; mb += c * 0.004; }
   el.innerHTML = `Kafelków: <b>${n.toLocaleString('pl-PL')}</b> · ok. ${mb < 1024 ? Math.round(mb) + ' MB' : (mb / 1024).toFixed(1) + ' GB'}` +
     (n > 60000 ? '<br><span style="color:var(--danger)">Za dużo – przybliż widok lub zmniejsz maks. zoom.</span>' : '');
 }
@@ -1614,7 +1659,7 @@ async function saveArea() {
 async function loadCacheStats() {
   try {
     const s = await (await fetch('/api/stats')).json();
-    const names = { orto: 'Ortofoto', sat: 'Satelita', topo: 'Mapa topo', dem: 'Teren' };
+    const names = { orto: 'Ortofoto', sat: 'Satelita', topo: 'Mapa topo', lbl: 'Napisy – nazwy', adr: 'Napisy – ulice i numery', roads: 'Drogi (Esri)', dem: 'Teren' };
     const el = $('#pStats');
     if (el) el.innerHTML = Object.entries(s).map(([k, v]) => `${names[k] || k}: ${v.tiles.toLocaleString('pl-PL')} kaf. · ${v.mb} MB`).join('<br>');
   } catch { /* ignore */ }
@@ -2262,6 +2307,9 @@ function applyTheme() {
   const t = settings.theme || 'normal';
   document.body.classList.toggle('theme-night', t === 'night');
   document.body.classList.toggle('theme-sun', t === 'sun');
+  for (const k of Object.keys(LABELS)) {
+    try { map.setPaintProperty(`lbl-${k}`, 'raster-brightness-max', t === 'night' ? 0.75 : 1); } catch { /* styl się ładuje */ }
+  }
   for (const k of Object.keys(BASES)) {
     try {
       map.setPaintProperty(`base-${k}`, 'raster-contrast', t === 'sun' ? 0.25 : 0);
@@ -2324,6 +2372,7 @@ function applyTips() {
   Tip.set('#btn3d', 'Widok 3D', 'T', 'Teren w 3D. Prawy przycisk + przeciąganie obraca i pochyla mapę.');
   Tip.set('#btnCompass', 'Kompas', 'K', 'Duży kompas 360° obracający się z mapą → mały → ukryty.');
   Tip.set('#btnGrid', 'Siatka MGRS', 'G', 'Linie siatki MGRS z opisami (10 km / 1 km / 100 m wg przybliżenia).');
+  Tip.set('#btnLabels', 'Napisy', 'H', 'Nazwy miejscowości, ulice i numery domów (od przybliżenia 15) na Orto i Satelicie. Działa offline. Co pokazywać – w Ustawieniach.');
   Tip.set('[data-vmode="hidden"]', 'Bez obrazu', '', 'Ukrywa podgląd z drona i zwalnia kartę przechwytującą.');
   Tip.set('[data-vmode="float"]', 'Okno z obrazem', 'W', 'Pływające okno z obrazem z drona – przesuwasz i rozciągasz.');
   Tip.set('[data-vmode="split"]', 'Pół na pół', 'S', 'Obraz z drona obok mapy, podział regulujesz separatorem.');
@@ -2487,10 +2536,11 @@ function missionData() {
   const usedIcons = new Set(state.features.filter((f) => f.kind === 'icon').map((f) => f.icon));
   const c = map.getCenter();
   return {
-    format: 'navstudi0-mission', version: 1, app: 'NavStudi0 0.7', saved: new Date().toISOString(),
+    format: 'navstudi0-mission', version: 1, app: 'NavStudi0 0.9', saved: new Date().toISOString(),
     mission: state.mission,
     settings: { decl: settings.decl, azMode: settings.azMode, djiMag: !!settings.djiMag },
     drone: state.drone, rings: state.rings, resect: state.resect, log: state.log, search: state.search, cam: state.cam,
+    droneProfile: (({ id, name, cams }) => ({ id, name, cams }))(droneById(state.cam.drone)),
     features: state.features,
     customIcons: customIcons.filter((i) => usedIcons.has(i.id)),
     areas: areas.map((a) => ({ name: a.name, bbox: a.bbox, zmax: a.zmax })),
@@ -2535,7 +2585,15 @@ async function applyMission(data, replace) {
     state.resect = data.resect || { obs: [] };
     state.log = data.log || [];
     if (data.search) state.search = Object.assign(state.search, data.search, { datum: null });
+    const dp = data.droneProfile;
+    if (dp && dp.id && Array.isArray(dp.cams) && dp.cams.length && !allDrones().some((d) => d.id === dp.id)) {
+      customDrones.push({ id: String(dp.id), name: String(dp.name || 'Dron z misji').slice(0, 60),
+        cams: dp.cams.filter((c) => Number.isFinite(+c.dfov)).map((c) => ({ name: String(c.name || 'Obiektyw').slice(0, 40), dfov: +c.dfov })) });
+      saveDrones();
+    }
     if (data.cam) state.cam = Object.assign(state.cam, data.cam);
+    if (state.cam.cam === 'wide') state.cam.cam = 0;
+    if (state.cam.cam === 'tele') state.cam.cam = 1;
   } else if (data.log) state.log = [...state.log, ...data.log];
   saveLog(); store.set('search', state.search); saveCam(); renderLog();
   saveMission(); saveDrone(); store.set('rings', state.rings); store.set('resect', state.resect);
@@ -2752,11 +2810,64 @@ function takeoffPoint() {
 }
 
 /* ---------- kamera drona: namiar na środek kadru i ślad kadru ---------- */
-const CAMERAS = { wide: { name: 'szeroki 24 mm', dfov: 82 }, tele: { name: 'tele 70 mm', dfov: 35 } };
-state.cam = Object.assign({ cam: 'wide', zoom: 1, aspect: '16:9', h: 100, pitch: 30, hdg: null, mode: 'fwd', target: null, ref: 'start' }, store.get('cam', {}));
+/* ---------- profile dronów (kamery) – sprzęt się zmienia, dane trzymamy w jednym miejscu ----------
+   dfov = kąt widzenia po przekątnej (tak podaje DJI w specyfikacji jako „FOV”/„DFOV”). */
+const BUILTIN_DRONES = [
+  { id: 'air3', name: 'DJI Air 3', builtin: true, cams: [{ name: 'Szeroka 24 mm', dfov: 82 }, { name: 'Tele 70 mm', dfov: 35 }] },
+  { id: 'air3s', name: 'DJI Air 3S', builtin: true, cams: [{ name: 'Szeroka 24 mm', dfov: 84 }, { name: 'Tele 70 mm', dfov: 35 }] },
+  { id: 'm3t', name: 'DJI Mavic 3T', builtin: true, cams: [{ name: 'Szeroka 24 mm', dfov: 84 }, { name: 'Tele 162 mm', dfov: 15 }, { name: 'Termowizja 40 mm', dfov: 61 }] },
+  { id: 'm4t', name: 'DJI Matrice 4T', builtin: true, cams: [{ name: 'Szeroka 24 mm', dfov: 82 }, { name: 'Średni tele 70 mm', dfov: 35 }, { name: 'Tele 168 mm', dfov: 15 }, { name: 'Termowizja 53 mm', dfov: 45 }] },
+];
+let customDrones = store.get('drones', []);
+let droneEdit = null;     // id profilu edytowanego w panelu
+const saveDrones = () => store.set('drones', customDrones);
+const allDrones = () => [...BUILTIN_DRONES, ...customDrones];
+const droneById = (id) => allDrones().find((d) => d.id === id) || BUILTIN_DRONES[0];
+/* ogniskowa ekwiwalentna (pełna klatka 36×24, przekątna 43,27 mm) → kąt po przekątnej */
+const mmToDfov = (mm) => 2 * Math.atan(43.267 / (2 * mm)) / D2R;
+/* „82°”, „82”, „24 mm”, „24mm”, „82,1 st.” → stopnie po przekątnej albo null */
+function parseFov(txt) {
+  const m = String(txt || '').trim().toLowerCase().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*(°|deg|st\.?|stopni|stopnie|mm)?$/);
+  if (!m) return null;
+  const v = parseFloat(m[1]);
+  const dfov = m[2] === 'mm' ? (v >= 4 && v <= 2000 ? mmToDfov(v) : null) : (v > 0.5 && v < 179 ? v : null);
+  return dfov != null ? Math.round(dfov * 10) / 10 : null;
+}
+/* profil jako tekst: 1. linia nazwa, dalej „obiektyw: 82°” albo „obiektyw: 24 mm” */
+function droneToText(d) {
+  return [d.name, ...d.cams.map((c) => `${c.name}: ${c.src || `${+c.dfov.toFixed(1)}°`}`)].join('\n');
+}
+function droneFromText(txt) {
+  const lines = String(txt || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return { err: 'Wpisz nazwę drona w pierwszej linii.' };
+  const name = lines[0].replace(/^nazwa\s*[:=]\s*/i, '').slice(0, 60);
+  const cams = [], bad = [];
+  for (const l of lines.slice(1)) {
+    const m = l.match(/^(.+?)\s*[:=]\s*(.+)$/);
+    const dfov = m && parseFov(m[2]);
+    if (m && dfov != null) cams.push({ name: m[1].slice(0, 40), dfov, src: m[2].trim() });
+    else bad.push(l);
+  }
+  if (bad.length) return { err: `Nie rozumiem: „${bad[0]}”. Linia obiektywu ma postać „Szeroka: 82°” albo „Szeroka: 24 mm”.` };
+  if (!cams.length) return { err: 'Dodaj co najmniej jeden obiektyw, np. „Szeroka: 82°”.' };
+  return { name, cams };
+}
+
+state.cam = Object.assign({ drone: 'air3', cam: 0, zoom: 1, aspect: '16:9', h: 100, pitch: 30, hdg: null, mode: 'fwd', target: null, ref: 'start', custom: '' }, store.get('cam', {}));
+if (state.cam.cam === 'wide') state.cam.cam = 0;      // zapis sprzed profili dronów
+if (state.cam.cam === 'tele') state.cam.cam = 1;
 const saveCam = () => store.set('cam', state.cam);
+/* aktualny obiektyw: { name, dfov } – z profilu albo wpisany ręcznie */
+function camLens() {
+  if (state.cam.cam === 'custom') {
+    const d = parseFov(state.cam.custom);
+    return d != null ? { name: 'Własny obiektyw', dfov: d } : null;
+  }
+  const cams = droneById(state.cam.drone).cams;
+  return cams[+state.cam.cam] || cams[0];
+}
 function camFov() {
-  const c = CAMERAS[state.cam.cam] || CAMERAS.wide;
+  const c = camLens() || BUILTIN_DRONES[0].cams[0];
   const [aw, ah] = state.cam.aspect.split(':').map(Number);
   const a = aw / ah;
   const d = 2 * Math.tan(c.dfov / 2 * D2R) / Math.max(1, state.cam.zoom || 1);
@@ -2850,6 +2961,7 @@ async function renderCamera(show = true) {
   auxParts.camera = [];
   lastCam = null;
   if (!show) { updateAux(); return null; }
+  if (!camLens()) { updateAux(); return { err: 'Nieprawidłowy kąt widzenia – wpisz np. 82° albo 24 mm.' }; }
   const r = await computeCamera();
   lastCam = r;
   if (!r.err) {
@@ -3173,14 +3285,18 @@ Object.assign(PANELS, {
         <div class="note">${c.mode === 'fwd'
     ? 'Znana pozycja drona (panel DRON). Wyznacza punkt na środku kadru i ślad tego, co widzi kamera. Kliknięcie mapy tym narzędziem ustawia pozycję drona.'
     : 'Znany cel na środku kadru. Kliknij go na mapie (lub ikonę) – aplikacja wyznaczy, gdzie jest dron.'}</div>
-        <h3>Dane z DJI Fly</h3>
+        <h3>Dane z aplikacji sterującej (np. DJI Fly)</h3>
         <div class="row"><label>Kurs drona (°)</label><input type="text" id="cHdg" inputmode="decimal" value="${c.hdg ?? ''}" placeholder="${hdgPh}" style="width:110px"></div>
         <div class="row"><label>Wysokość H (m)</label><input type="number" id="cH" value="${c.h}" step="5" style="width:110px"></div>
         <div class="row"><label>Kąt gimbala w dół (°)</label><input type="number" id="cPitch" value="${c.pitch}" min="0" max="90" step="1" style="width:110px"></div>
         <div class="row"><label>H liczona od</label>${segOpts('cRef', { start: 'startu', ground: 'terenu' }, c.ref)}</div>
         <div class="note">${c.ref === 'start' ? (t ? `Start: ${esc(t.name)} (ikona Start albo WP1 trasy).` : 'Brak punktu startu – postaw ikonę „Start / lądowanie” albo użyta zostanie wysokość terenu.') : 'H traktowana jako wysokość nad terenem pod dronem (tryb Dron → cel) lub pod celem.'}</div>
         <h3>Kamera</h3>
-        <div class="row">${segOpts('cCam', { wide: 'Szeroka 24 mm', tele: 'Tele 70 mm' }, c.cam)}</div>
+        <div class="row"><label>Dron</label><select id="cDrone" style="flex:1">${allDrones().map((d) => `<option value="${esc(d.id)}"${d.id === droneById(c.drone).id ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
+          <button class="btn" id="cDrones" title="Dodaj lub edytuj profile dronów">Profile…</button></div>
+        <div class="row">${segOpts('cCam', { ...Object.fromEntries(droneById(c.drone).cams.map((k, i) => [i, esc(k.name)])), custom: 'Inny…' }, c.cam)}</div>
+        <div class="row" id="cCustomRow"${c.cam === 'custom' ? '' : ' hidden'}><label>Kąt widzenia lub ogniskowa</label><input type="text" id="cCustom" value="${esc(c.custom || '')}" placeholder="np. 82° albo 24 mm" style="width:130px"><span class="muted" id="cCustomV"></span></div>
+        <div class="note" id="cLensInfo"></div>
         <div class="row"><label>Zoom cyfrowy</label><input type="number" id="cZoom" value="${c.zoom}" min="1" max="9" step="0.5" style="width:80px"><span class="muted">×</span></div>
         <div class="row"><label>Proporcje</label>${segOpts('cAsp', { '16:9': '16:9 wideo', '4:3': '4:3 zdjęcie' }, c.aspect)}</div>
         <div class="btns"><button class="btn primary" id="cGo">Policz</button><button class="btn" id="cClear">Ukryj z mapy</button></div>
@@ -3190,15 +3306,75 @@ Object.assign(PANELS, {
       $('#cHdg', body).oninput = upd('hdg', (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? norm360(n) : null; });
       $('#cH', body).oninput = upd('h', Number);
       $('#cPitch', body).oninput = upd('pitch', Number);
-      $('#cZoom', body).oninput = upd('zoom', (v) => Math.max(1, Number(v) || 1));
+      $('#cZoom', body).oninput = (e) => { state.cam.zoom = Math.max(1, Number(e.target.value) || 1); saveCam(); lensInfo(); };
       bindSeg(body, 'cMode', (v) => { state.cam.mode = v; saveCam(); Side.refresh(); });
       bindSeg(body, 'cRef', (v) => { state.cam.ref = v; saveCam(); Side.refresh(); });
-      bindSeg(body, 'cCam', (v) => { state.cam.cam = v; saveCam(); });
-      bindSeg(body, 'cAsp', (v) => { state.cam.aspect = v; saveCam(); });
+      const lensInfo = () => {
+        const l = camLens(), f = camFov();
+        $('#cLensInfo', body).textContent = l
+          ? `${l.name}: ${+l.dfov.toFixed(1)}° po przekątnej → kadr ${f.hfov.toFixed(0)}° × ${f.vfov.toFixed(0)}° (${state.cam.aspect}${state.cam.zoom > 1 ? `, zoom ${state.cam.zoom}×` : ''})`
+          : 'Wpisz kąt widzenia po przekątnej (np. 82°) albo ogniskową ekwiwalentną (np. 24 mm).';
+      };
+      bindSeg(body, 'cCam', (v) => { state.cam.cam = v === 'custom' ? 'custom' : +v; saveCam(); $('#cCustomRow', body).hidden = v !== 'custom'; lensInfo(); });
+      $('#cDrone', body).onchange = (e) => { state.cam.drone = e.target.value; if (state.cam.cam !== 'custom') state.cam.cam = 0; saveCam(); Side.refresh(); };
+      $('#cDrones', body).onclick = () => Side.open('drones');
+      $('#cCustom', body).oninput = (e) => { state.cam.custom = e.target.value; saveCam(); lensInfo(); };
+      lensInfo();
+      bindSeg(body, 'cAsp', (v) => { state.cam.aspect = v; saveCam(); lensInfo(); });
       ['cHdg', 'cH', 'cPitch', 'cZoom'].forEach((id) => $('#' + id, body).addEventListener('keydown', (e) => { if (e.key === 'Enter') runCamera(); }));
       $('#cGo', body).onclick = runCamera;
       $('#cClear', body).onclick = () => { renderCamera(false); $('#camResult', body).innerHTML = ''; };
       if (lastCam && !lastCam.err) showCamResult(lastCam);
+    },
+  },
+
+  drones: {
+    title: 'Profile dronów',
+    render(body) {
+      const cur = droneById(state.cam.drone);
+      const edit = droneEdit ? customDrones.find((d) => d.id === droneEdit) : null;
+      body.innerHTML = `
+        <div class="note">Profil to nazwa drona i kąty widzenia jego obiektywów – używane przez narzędzie Kamera (ślad kadru, cel → dron). Wbudowane wartości pochodzą ze specyfikacji producenta.</div>
+        <h3>Profile</h3>
+        <div class="dr-list">${allDrones().map((d) => `<div class="dr-item${d.id === cur.id ? ' on' : ''}">
+          <div><b>${esc(d.name)}</b>${d.builtin ? ' <span class="muted">wbudowany</span>' : ''}<br><span class="muted">${d.cams.map((c) => `${esc(c.name)} ${+c.dfov.toFixed(1)}°`).join(' · ')}</span></div>
+          <div class="btns">${d.id === cur.id ? '<span class="muted">używany</span>' : `<button class="btn" data-use="${esc(d.id)}">Użyj</button>`}
+            <button class="btn" data-copytxt="${esc(d.id)}" title="Kopiuj jako tekst – do wysłania innym w zespole">Kopiuj</button>
+            ${d.builtin ? `<button class="btn" data-dup="${esc(d.id)}">Na wzór</button>` : `<button class="btn" data-edit="${esc(d.id)}">Edytuj</button><button class="btn" data-del="${esc(d.id)}">✕</button>`}</div>
+        </div>`).join('')}</div>
+        <h3>${edit ? `Edycja: ${esc(edit.name)}` : 'Nowy profil – wpisz albo wklej tekst'}</h3>
+        <textarea id="dText" rows="6" style="width:100%;font-family:var(--mono)" placeholder="DJI Mini 4 Pro&#10;Szeroka: 82°&#10;Tele: 70 mm">${esc(edit ? droneToText(edit) : (Side.draftDrone || ''))}</textarea>
+        <div class="note">Pierwsza linia – nazwa drona. Każda następna – jeden obiektyw: <b>nazwa: kąt</b> (kąt widzenia po przekątnej, np. „82°”) albo <b>nazwa: ogniskowa</b> (ekwiwalent pełnej klatki, np. „24 mm”). Tak samo wklejasz profil skopiowany od kogoś z zespołu.</div>
+        <div id="dPrev" class="stats"></div>
+        <div class="btns"><button class="btn primary" id="dSave">${edit ? 'Zapisz zmiany' : 'Dodaj profil'}</button>${edit ? '<button class="btn" id="dCancel">Anuluj</button>' : ''}<button class="btn" id="dBack">← Kamera</button></div>`;
+      const prev = () => {
+        const r = droneFromText($('#dText', body).value);
+        $('#dPrev', body).innerHTML = !$('#dText', body).value.trim() ? '' : r.err ? `<span style="color:var(--danger)">${esc(r.err)}</span>`
+          : `${esc(r.name)}: ${r.cams.map((c) => `${esc(c.name)} ${c.dfov}°`).join(' · ')}`;
+        if (!edit) Side.draftDrone = $('#dText', body).value;
+      };
+      $('#dText', body).oninput = prev; prev();
+      $('#dSave', body).onclick = () => {
+        const r = droneFromText($('#dText', body).value);
+        if (r.err) { toast(r.err); return; }
+        if (edit) Object.assign(edit, r);
+        else { const d = { id: 'u' + uid(), ...r }; customDrones.push(d); state.cam.drone = d.id; state.cam.cam = 0; saveCam(); }
+        saveDrones(); Side.draftDrone = ''; droneEdit = null; toast('Zapisano profil'); Side.refresh();
+      };
+      if (edit) $('#dCancel', body).onclick = () => { droneEdit = null; Side.refresh(); };
+      $('#dBack', body).onclick = () => Side.open('camera');
+      body.querySelectorAll('[data-use]').forEach((b) => b.onclick = () => { state.cam.drone = b.dataset.use; state.cam.cam = 0; saveCam(); Side.refresh(); });
+      body.querySelectorAll('[data-copytxt]').forEach((b) => b.onclick = () => copyText(droneToText(droneById(b.dataset.copytxt))));
+      body.querySelectorAll('[data-dup]').forEach((b) => b.onclick = () => { const d = droneById(b.dataset.dup); droneEdit = null; Side.draftDrone = droneToText({ ...d, name: `${d.name} (moja wersja)` }); Side.refresh(); });
+      body.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { droneEdit = b.dataset.edit; Side.refresh(); });
+      body.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
+        const d = customDrones.find((x) => x.id === b.dataset.del);
+        if (!d) return;
+        if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Usunąć?'; return; }
+        customDrones = customDrones.filter((x) => x !== d); saveDrones();
+        if (state.cam.drone === d.id) { state.cam.drone = 'air3'; state.cam.cam = 0; saveCam(); }
+        Side.refresh();
+      });
     },
   },
 
@@ -3913,6 +4089,7 @@ document.addEventListener('keydown', (e) => {
     case 't': set3D(!state.is3d); break;
     case 'k': Compass.cycle(); break;
     case 'g': setGrid(!state.grid); break;
+    case 'h': setLabels(!state.labels); break;
     case 'j': addLogEntry(); break;
     case 'd': Side.toggle('radar'); break;
     case '[': pilotLeg(-1); break;
@@ -3953,6 +4130,7 @@ map.on('load', () => {
 window.Compass = Compass;
 $('#btnCompass').addEventListener('click', () => Compass.cycle());
 $('#btnGrid').addEventListener('click', () => setGrid(!state.grid));
+$('#btnLabels').addEventListener('click', () => setLabels(!state.labels));
 $('#btnGrid').classList.toggle('on', state.grid);
 $('#btnTheme').addEventListener('click', cycleTheme);
 renderDrone();

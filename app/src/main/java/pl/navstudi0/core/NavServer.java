@@ -89,6 +89,7 @@ public final class NavServer {
         // automatyczne pobieranie: mapa topograficzna, obszary lotów, podkład Polski
         Thread jobs = new Thread(() -> {
             if (tiles.topoCfg == null) tiles.discoverTopo(15000);
+            for (String ep : Tiles.WMS_EP.keySet()) if (!tiles.wmsCfg.containsKey(ep)) tiles.discoverWms(ep, 15000);
             for (Object o : settings.areas()) dl.enqueue(dl.areaJob(Json.obj(o)));
             dl.enqueue(dl.baseJob());
         }, "navstudi0-start");
@@ -317,7 +318,7 @@ public final class NavServer {
                     List<TileGeo.Tile> t = new ArrayList<>();
                     for (Object s : Json.arr(body.get("sources"))) {
                         Tiles.Source src = Tiles.SOURCES.get(String.valueOf(s));
-                        if (src != null && src.prefetch) t.addAll(TileGeo.tilesFor(bbox, zmin, zmax, src.id, null));
+                        if (src != null && src.prefetch && tiles.ready(src.id)) t.addAll(TileGeo.tilesFor(bbox, zmin, zmax, src.id, null));
                     }
                     if (t.isEmpty()) { json(out, 400, err("Nic do pobrania")); return; }
                     if (t.size() > MAX_PREFETCH_TILES) {

@@ -208,6 +208,7 @@ public final class Downloader {
         List<TileGeo.Tile> t = new ArrayList<>(TileGeo.tilesFor(TileGeo.POLAND_BBOX, 6, BASE_ORTO_MAXZ, "orto", TileGeo::inPoland));
         t.addAll(TileGeo.tilesFor(TileGeo.POLAND_BBOX, 6, BASE_DEM_MAXZ, "dem", TileGeo::inPoland));
         if (tiles.topoCfg != null) t.addAll(TileGeo.tilesFor(TileGeo.POLAND_BBOX, 6, BASE_TOPO_MAXZ, "topo", TileGeo::inPoland));
+        if (tiles.ready("lbl")) t.addAll(TileGeo.tilesFor(TileGeo.POLAND_BBOX, 6, BASE_TOPO_MAXZ, "lbl", TileGeo::inPoland));
         return new Job("base", "base", "Cała Polska – podkład", t, null);
     }
 
@@ -216,6 +217,8 @@ public final class Downloader {
         List<TileGeo.Tile> t = new ArrayList<>(TileGeo.tilesFor(bbox, 12, VIEW_ORTO_MAXZ, "orto", null));
         t.addAll(TileGeo.tilesFor(bbox, 10, VIEW_DEM_MAXZ, "dem", null));
         if (tiles.topoCfg != null) t.addAll(TileGeo.tilesFor(bbox, 12, VIEW_ORTO_MAXZ, "topo", null));
+        if (tiles.ready("lbl")) t.addAll(TileGeo.tilesFor(bbox, 12, VIEW_ORTO_MAXZ, "lbl", null));
+        if (tiles.ready("adr")) t.addAll(TileGeo.tilesFor(bbox, 15, VIEW_ORTO_MAXZ, "adr", null));
         return new Job("view", "view", "Okolica ostatniego widoku", t, null);
     }
 
@@ -225,6 +228,8 @@ public final class Downloader {
         List<TileGeo.Tile> t = new ArrayList<>(TileGeo.tilesFor(bbox, 10, zmax, "orto", null));
         t.addAll(TileGeo.tilesFor(bbox, 10, Math.min(zmax, 15), "dem", null));
         if (tiles.topoCfg != null) t.addAll(TileGeo.tilesFor(bbox, 10, Math.min(zmax, 18), "topo", null));
+        if (tiles.ready("lbl")) t.addAll(TileGeo.tilesFor(bbox, 10, Math.min(zmax, 18), "lbl", null));
+        if (tiles.ready("adr")) t.addAll(TileGeo.tilesFor(bbox, 15, Math.min(zmax, 19), "adr", null));
         return t;
     }
 

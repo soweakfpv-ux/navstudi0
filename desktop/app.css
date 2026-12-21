@@ -44,7 +44,9 @@ kbd { font: 10px var(--mono); color: var(--muted); border: 1px solid var(--line)
 .tbtn.icon-only { padding: 5px 7px; display: flex; }
 .tbtn svg, .tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; }
-#gotoForm input { width: 290px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+#topbar > * { flex-shrink: 0; }
+#topbar > #gotoForm { flex: 0 1 290px; min-width: 70px; display: flex; }
+#gotoForm input { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
 #gotoForm input:focus { outline: none; border-color: var(--accent); }
 .fmt { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .fmt select, .side select, .side input[type=number], .side input[type=text] {
@@ -141,6 +143,7 @@ table.legs tr.total td { color: var(--muted); border-bottom: 0; }
 #cursorTip b { color: var(--route); font-size: 14px; }
 
 /* markers */
+.tbtn.on.dim { opacity: .55; }
 .mk { cursor: pointer; }
 /* .mk-icon: pozycję (absolute) nadaje .maplibregl-marker – nie nadpisywać, bo ikona odjeżdża od współrzędnych */
 .mk-badge { border-radius: 50%; background: rgba(12,16,21,.88); border: 2.5px solid currentColor; display: grid; place-items: center;
@@ -339,18 +342,19 @@ body.theme-sun .tool svg, body.theme-sun .tbtn svg { stroke-width: 2.4; }
 /* ---------- mniejsze ekrany ---------- */
 @media (max-width: 1850px) {
   #topbar kbd { display: none; }
-  #gotoForm input { width: 220px; }
+  #topbar > #gotoForm { flex-basis: 220px; }
   .fmt > span { display: none; }
 }
 @media (max-width: 1500px) {
   #topbar { gap: 7px; }
   #topbar .seg button, #topbar .tbtn { padding: 6px 8px; }
-  #gotoForm input { width: 170px; }
+  #topbar > #gotoForm { flex-basis: 170px; }
   #missionName { display: none; }
 }
 @media (max-width: 1200px) {
   .brand { display: none; }
-  #gotoForm input { width: 150px; }
+  #topbar { overflow-x: auto; scrollbar-width: none; }
+  #topbar > #gotoForm { flex-basis: 150px; }
   #side { width: 320px; }
 }
 
@@ -362,7 +366,7 @@ html.android #topbar { overflow-x: auto; scrollbar-width: none; }
 html.android #topbar::-webkit-scrollbar { display: none; }
 @media (max-width: 1000px) {
   .brand, #missionName { display: none; }
-  #gotoForm input { width: 120px; }
+  #topbar > #gotoForm { flex-basis: 120px; }
   #side { width: 300px; }
 }
 
@@ -426,3 +430,11 @@ html.android #topbar::-webkit-scrollbar { display: none; }
   background: rgba(12,16,21,.92); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
 #draftBar[hidden] { display: none !important; }
 html.android #draftBar .btn { padding: 10px 14px; font-size: 15px; }
+
+/* profile dronów */
+.dr-list { display: flex; flex-direction: column; gap: 6px; }
+.dr-item { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.dr-item.on { border-color: var(--accent); }
+.dr-item .btns { margin: 0; align-items: center; }
+#cCam { flex-wrap: wrap; overflow: visible; border: 0; gap: 4px; }
+#cCam button { border: 1px solid var(--line); border-radius: 5px; }

@@ -77,8 +77,8 @@ public final class TileGeo {
 
     public static List<Tile> tilesFor(double[] bbox, int zmin, int zmax, String src, Filter flt) {
         List<Tile> out = new ArrayList<>();
-        int maxz = Tiles.SOURCES.get(src).maxz;
-        for (int z = zmin; z <= Math.min(zmax, maxz); z++) {
+        Tiles.Source so = Tiles.SOURCES.get(src);
+        for (int z = Math.max(zmin, so.minz); z <= Math.min(zmax, so.maxz); z++) {
             int x0 = lon2x(bbox[0], z), x1 = lon2x(bbox[2], z);
             int y0 = lat2y(bbox[3], z), y1 = lat2y(bbox[1], z);
             for (int x = x0; x <= x1; x++)
